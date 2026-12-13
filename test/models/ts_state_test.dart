@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:NEk0/models/client.dart';
 import 'package:NEk0/models/notification_settings.dart';
 import 'package:NEk0/models/ts_state.dart';
 import 'package:NEk0/services/foreground_service.dart';
@@ -319,6 +320,24 @@ void main() {
         systemMessageText('connected', {...event, 'hostmessage_mode': 2}, null),
         'Host',
       );
+    });
+  });
+
+  group('TsConnectionState.ownChannelId', () {
+    test('ignores channelId 0 and falls back to selectedChannelId', () {
+      const unresolved = TsConnectionState(
+        ownClientId: 5,
+        selectedChannelId: 3,
+        clients: [TsClient(id: 5, nickname: 'Me', channelId: 0)],
+      );
+      expect(unresolved.ownChannelId, 3);
+
+      const resolved = TsConnectionState(
+        ownClientId: 5,
+        selectedChannelId: 3,
+        clients: [TsClient(id: 5, nickname: 'Me', channelId: 7)],
+      );
+      expect(resolved.ownChannelId, 7);
     });
   });
 }

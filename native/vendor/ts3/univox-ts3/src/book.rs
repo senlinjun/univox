@@ -167,17 +167,70 @@ pub fn apply_to_book(
             "msgid" => "messagelist",
             other => other,
         },
-        name => name,
+        name @ ("initserver"
+        | "channellist"
+        | "clientlist"
+        | "notifycliententerview"
+        | "notifyplugincmd"
+        | "notifyclientleftview"
+        | "notifyclientdisconnect"
+        | "notifyclientmoved"
+        | "notifytextmessage"
+        | "notifyclientpoke"
+        | "notifyclientupdated"
+        | "notifychanneledited"
+        | "notifychannelcreated"
+        | "notifychanneldeleted"
+        | "notifychannelmoved"
+        | "channellistfinished"
+        | "notifyclientsubscription"
+        | "error") => name,
+        name if name.starts_with("notify") => name,
+        name => {
+            if cmd.get("clid").is_some() {
+                "clientlist"
+            } else if cmd.get("cid").is_some()
+                && (cmd.get("pid").is_some() || cmd.get("channel_name").is_some())
+            {
+                "channellist"
+            } else {
+                name
+            }
+        }
     };
     match kind {
         "initserver" => apply_initserver(book, self_clid, cmd),
-        "channellist" => apply_channellist(book, cmd),
+        "channellist" => apply_channellist(book, self_clid, cmd),
         "clientlist" | "notifycliententerview" => {
             let mut events = Vec::new();
+            let self_id = MemberId::from_u64(self_clid);
             for row in cmd.rows() {
-                let member = parse_member(row);
+                let mut member = parse_member(row);
                 let is_new = book.member(&member.id).is_none();
                 book.with_mut(|b| {
+                    if member.id == self_id {
+                        if let Some(prev) = b.members.get(&self_id) {
+                            if member.nickname.is_empty() && !prev.nickname.is_empty() {
+                                member.nickname = prev.nickname.clone();
+                            }
+                            if member.channel_id.is_none() {
+                                member.channel_id = prev.channel_id.clone();
+                            }
+                        }
+                        if member.nickname.is_empty() && !b.self_member.nickname.is_empty() {
+                            member.nickname = b.self_member.nickname.clone();
+                        }
+                        if member.channel_id.is_none() {
+                            member.channel_id = b.self_member.channel_id.clone();
+                        }
+                        b.self_member.member_id = Some(self_id.clone());
+                        if let Some(cid) = &member.channel_id {
+                            b.self_member.channel_id = Some(cid.clone());
+                        }
+                        if !member.nickname.is_empty() {
+                            b.self_member.nickname = member.nickname.clone();
+                        }
+                    }
                     b.members.insert(member.id.clone(), member.clone());
                     let state = parse_member_state(row);
                     let vs = VoiceState {
@@ -219,22 +272,34 @@ pub fn apply_to_book(
         }
         "notifyclientleftview" | "notifyclientdisconnect" => {
             let mut events = Vec::new();
+            let self_id = MemberId::from_u64(self_clid);
             for row in cmd.rows() {
                 let get = |k: &str| row.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str());
                 let clid = get("clid").unwrap_or("0");
                 let id = member_id(clid);
                 let reason = parse_left_reason(row);
-                book.with_mut(|b| {
-                    b.members.remove(&id);
-                    b.member_states.remove(&id);
-                    b.voice_states.remove(&id);
-                });
+                let keep_self = cmd.name == "notifyclientleftview"
+                    && id == self_id
+                    && matches!(
+                        reason,
+                        MemberLeftReason::Moved { .. }
+                            | MemberLeftReason::Unsubscribed
+                            | MemberLeftReason::ChannelKicked { .. }
+                    );
+                if !keep_self {
+                    book.with_mut(|b| {
+                        b.members.remove(&id);
+                        b.member_states.remove(&id);
+                        b.voice_states.remove(&id);
+                    });
+                }
                 events.push(Event::MemberLeft { id, reason });
             }
             events
         }
         "notifyclientmoved" => {
             let mut events = Vec::new();
+            let self_id = MemberId::from_u64(self_clid);
             for row in cmd.rows() {
                 let get = |k: &str| row.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str());
                 let id = member_id(get("clid").unwrap_or("0"));
@@ -259,6 +324,25 @@ pub fn apply_to_book(
                 book.with_mut(|b| {
                     if let Some(m) = b.members.get_mut(&id) {
                         m.channel_id = Some(new_channel.clone());
+                    } else if id == self_id && new_channel.as_u64().unwrap_or(0) != 0 {
+                        b.members.insert(
+                            id.clone(),
+                            Member {
+                                id: id.clone(),
+                                nickname: b.self_member.nickname.clone(),
+                                online: OnlineState::Online,
+                                channel_id: Some(new_channel.clone()),
+                                ..Default::default()
+                            },
+                        );
+                        b.voice_states.insert(
+                            id.clone(),
+                            VoiceState {
+                                member_id: id.clone(),
+                                channel_id: Some(new_channel.clone()),
+                                ..Default::default()
+                            },
+                        );
                     }
                     if let Some(vs) = b.voice_states.get_mut(&id) {
                         vs.channel_id = Some(new_channel.clone());
@@ -266,7 +350,8 @@ pub fn apply_to_book(
                     // The self mirror feeds the reconnect channel restore —
                     // keep it in step or a resume would move us back to the
                     // initserver-time channel.
-                    if b.self_member.member_id.as_ref() == Some(&id) {
+                    if id == self_id {
+                        b.self_member.member_id = Some(self_id.clone());
                         b.self_member.channel_id = Some(new_channel.clone());
                     }
                 });
@@ -484,10 +569,25 @@ fn apply_initserver(book: &univox_core::Book, self_clid: u64, cmd: &Command) -> 
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|v| *v != 0)
         .map(ChannelId::from_u64);
+    let self_nickname = get("client_nickname")
+        .or_else(|| get("acn"))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     book.with_mut(|b| {
         b.server = Some(server);
         b.self_member.member_id = Some(MemberId::from_u64(self_clid));
-        b.self_member.nickname = get("client_nickname").unwrap_or("").to_string();
+        if let Some(nick) = &self_nickname {
+            b.self_member.nickname = nick.clone();
+        }
+        let resolved_nick = self_nickname
+            .clone()
+            .unwrap_or_else(|| b.self_member.nickname.clone());
+        let resolved_channel = channel_id_of_self.clone().or_else(|| {
+            b.channels
+                .values()
+                .find(|c| c.is_default)
+                .map(|c| c.id.clone())
+        });
         // Seed the self member into the roster — but never clobber what the
         // login dump already reported: the server's own enterview for us is
         // more specific than initserver (whose client_channel_id may be 0
@@ -495,8 +595,11 @@ fn apply_initserver(book: &univox_core::Book, self_clid: u64, cmd: &Command) -> 
         let id = MemberId::from_u64(self_clid);
         match b.members.get_mut(&id) {
             Some(m) => {
+                if m.nickname.is_empty() && !resolved_nick.is_empty() {
+                    m.nickname = resolved_nick.clone();
+                }
                 if m.channel_id.is_none() {
-                    m.channel_id = channel_id_of_self.clone();
+                    m.channel_id = resolved_channel.clone();
                 }
             }
             None => {
@@ -504,8 +607,8 @@ fn apply_initserver(book: &univox_core::Book, self_clid: u64, cmd: &Command) -> 
                     id.clone(),
                     Member {
                         id: id.clone(),
-                        nickname: get("client_nickname").unwrap_or("").to_string(),
-                        channel_id: channel_id_of_self.clone(),
+                        nickname: resolved_nick,
+                        channel_id: resolved_channel.clone(),
                         extra: cmd
                             .params
                             .first()
@@ -518,17 +621,39 @@ fn apply_initserver(book: &univox_core::Book, self_clid: u64, cmd: &Command) -> 
         }
         // The mirror follows the roster entry when initserver has nothing.
         if b.self_member.channel_id.is_none() {
-            b.self_member.channel_id = b.members.get(&id).and_then(|m| m.channel_id.clone());
+            b.self_member.channel_id = b
+                .members
+                .get(&id)
+                .and_then(|m| m.channel_id.clone())
+                .or(resolved_channel);
         }
     });
     Vec::new()
 }
 
-fn apply_channellist(book: &univox_core::Book, cmd: &Command) -> Vec<Event> {
+fn apply_channellist(book: &univox_core::Book, self_clid: u64, cmd: &Command) -> Vec<Event> {
     book.with_mut(|b| {
         for row in cmd.rows() {
             let channel = parse_channel(row);
             b.channels.insert(channel.id.clone(), channel);
+        }
+        if self_clid != 0 {
+            if let Some(default_cid) = b
+                .channels
+                .values()
+                .find(|c| c.is_default)
+                .map(|c| c.id.clone())
+            {
+                let self_id = MemberId::from_u64(self_clid);
+                if let Some(m) = b.members.get_mut(&self_id) {
+                    if m.channel_id.is_none() {
+                        m.channel_id = Some(default_cid.clone());
+                    }
+                }
+                if b.self_member.channel_id.is_none() {
+                    b.self_member.channel_id = Some(default_cid);
+                }
+            }
         }
     });
     Vec::new()
@@ -844,5 +969,88 @@ mod tests {
         let cmd = sendtextmessage_command(&MessageTarget::Server, "hi").unwrap();
         assert_eq!(cmd.get("targetmode"), Some("3"));
         assert!(sendtextmessage_command(&MessageTarget::Poke(1u64.into()), "x").is_err());
+    }
+
+    #[test]
+    fn initserver_acn_and_channellist_fill_default_channel_in_either_order() {
+        // initserver before channellist (TS3 3.x uses `acn` and omits `client_channel_id`).
+        let b = book();
+        let init = Command::parse(
+            "virtualserver_id=1 virtualserver_name=Test acn=MyNick",
+        )
+        .unwrap();
+        apply_to_book(&b, 5, &init, StreamOrigin::Client);
+        let ch = Command::parse(
+            "cid=4 pid=0 channel_name=Lobby channel_flag_default=1",
+        )
+        .unwrap();
+        apply_to_book(&b, 5, &ch, StreamOrigin::Client);
+        let me = b.member(&5u64.into()).expect("self member present");
+        assert_eq!(me.nickname, "MyNick");
+        assert_eq!(me.channel_id, Some(4u64.into()));
+        assert_eq!(
+            b.with(|inner| inner.self_member.channel_id.clone()),
+            Some(Some(4u64.into()))
+        );
+
+        // channellist arriving before initserver also populates self channel.
+        let b2 = book();
+        apply_to_book(&b2, 5, &ch, StreamOrigin::Client);
+        apply_to_book(&b2, 5, &init, StreamOrigin::Client);
+        let me2 = b2.member(&5u64.into()).expect("self member present");
+        assert_eq!(me2.nickname, "MyNick");
+        assert_eq!(me2.channel_id, Some(4u64.into()));
+    }
+
+    #[test]
+    fn leftview_and_clientmoved_preserve_self_in_roster() {
+        let b = book();
+        let init = Command::parse(
+            "virtualserver_id=1 virtualserver_name=Test acn=Me client_channel_id=1",
+        )
+        .unwrap();
+        apply_to_book(&b, 5, &init, StreamOrigin::Client);
+
+        for reasonid in [1, 2, 4] {
+            let left = Command::parse(&format!(
+                "notifyclientleftview cfid=1 ctid=0 clid=5 reasonid={reasonid}"
+            ))
+            .unwrap();
+            let events = apply_to_book(&b, 5, &left, StreamOrigin::Client);
+            assert!(events.iter().any(|e| matches!(e, Event::MemberLeft { .. })));
+            assert!(
+                b.member(&5u64.into()).is_some(),
+                "self must stay in roster on reasonid={reasonid}"
+            );
+        }
+
+        // If self was somehow absent before a self-move, notifyclientmoved inserts self.
+        let b2 = book();
+        b2.with_mut(|inner| {
+            inner.self_member.member_id = Some(5u64.into());
+            inner.self_member.nickname = "Me".into();
+        });
+        let moved = Command::parse("notifyclientmoved clid=5 ctid=9 reasonid=1").unwrap();
+        apply_to_book(&b2, 5, &moved, StreamOrigin::Client);
+        let me = b2.member(&5u64.into()).expect("self inserted on move");
+        assert_eq!(me.nickname, "Me");
+        assert_eq!(me.channel_id, Some(9u64.into()));
+    }
+
+    #[test]
+    fn clientlist_with_bare_away_message_populates_book() {
+        let b = book();
+        let cmd = Command::parse(
+            "clid=5 cid=2 client_database_id=3 client_nickname=Me client_type=0 client_away=0 client_away_message",
+        )
+        .unwrap();
+        apply_to_book(&b, 5, &cmd, StreamOrigin::Client);
+        let me = b.member(&5u64.into()).expect("self member parsed from clientlist");
+        assert_eq!(me.nickname, "Me");
+        assert_eq!(me.channel_id, Some(2u64.into()));
+        assert_eq!(
+            b.with(|inner| inner.self_member.channel_id.clone()),
+            Some(Some(2u64.into()))
+        );
     }
 }

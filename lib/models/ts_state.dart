@@ -43,9 +43,13 @@ class TsConnectionState {
 
   /// Current channel ID resolved from our own client entry (falls back to
   /// [selectedChannelId] during initial handshake transitions).
-  int? get ownChannelId =>
-      clients.where((c) => c.id == ownClientId).firstOrNull?.channelId ??
-      selectedChannelId;
+  int? get ownChannelId {
+    final cid = clients
+        .where((c) => c.id == ownClientId)
+        .firstOrNull
+        ?.channelId;
+    return (cid != null && cid != 0) ? cid : selectedChannelId;
+  }
 
   /// Chat conversations that exist this session (`channel`, `server`,
   /// `pm:<clid>`), in tab order. `channel` is always open; `server` opens
@@ -547,7 +551,19 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
       try {
         final clients = parseClientRoster(TsNative.getClients());
         if (clients.isNotEmpty) {
-          state = state.copyWith(clients: clients);
+          var nextSelected = state.selectedChannelId;
+          if (nextSelected == null || nextSelected == 0) {
+            final own = clients
+                .where((c) => c.id == state.ownClientId)
+                .firstOrNull;
+            if (own != null && own.channelId != 0) {
+              nextSelected = own.channelId;
+            }
+          }
+          state = state.copyWith(
+            clients: clients,
+            selectedChannelId: nextSelected,
+          );
         }
       } catch (_) {} // ignore parse errors during refresh
       // Channel-tree self-heal: channels reach Dart only via the
@@ -638,7 +654,9 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         final ownId = event['client_id'] as int? ?? state.ownClientId;
         // Find the channel the user is actually in
         final ownClient = clients.where((c) => c.id == ownId).firstOrNull;
-        final joinedChannelId = ownClient?.channelId;
+        final joinedChannelId = (ownClient != null && ownClient.channelId != 0)
+            ? ownClient.channelId
+            : null;
 
         final isUnivox = (event['protocol'] as String?) == 'univox';
         final resolvedProtocol = isUnivox

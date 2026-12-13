@@ -200,7 +200,7 @@ impl Command {
                 if token.is_empty() {
                     continue;
                 }
-                if idx == 0 && cmd.name.is_empty() && !token.contains('=') {
+                if idx == 0 && cmd.name.is_empty() && params.is_empty() && !token.contains('=') {
                     // First bare token is the command name (notifications,
                     // `error`, ...). List responses have no such token.
                     cmd.name = unescape(token.trim_start_matches('-'));
@@ -296,6 +296,26 @@ mod tests {
         let empty_val = Command::parse("clientlist clid=1 nickname= |clid=2").unwrap();
         assert_eq!(empty_val.get("nickname"), Some(""));
         assert_eq!(empty_val.rows().len(), 2);
+
+        // Nameless list responses with bare empty-field keys mid-row must not
+        // mistake the bare key for a command name.
+        let clients = Command::parse(
+            "clid=5 cid=1 client_database_id=3 client_nickname=Me client_type=0 client_away=0 client_away_message",
+        )
+        .unwrap();
+        assert_eq!(clients.name, "");
+        assert_eq!(clients.get("clid"), Some("5"));
+        assert_eq!(clients.get("cid"), Some("1"));
+        assert_eq!(clients.get("client_nickname"), Some("Me"));
+
+        let channels = Command::parse(
+            "cid=1 pid=0 channel_order=0 channel_name=Default channel_topic channel_flag_default=1",
+        )
+        .unwrap();
+        assert_eq!(channels.name, "");
+        assert_eq!(channels.get("cid"), Some("1"));
+        assert_eq!(channels.get("pid"), Some("0"));
+        assert_eq!(channels.get("channel_flag_default"), Some("1"));
     }
 
     #[test]

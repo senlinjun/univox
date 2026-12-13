@@ -163,6 +163,79 @@ class _ChannelTreeState extends State<ChannelTree> {
     return map;
   }
 
+  int? _ownChannelId(
+    List<TsClient> clients,
+    int? ownClientId,
+    int? selectedChannelId,
+  ) {
+    if (ownClientId != null && ownClientId != 0) {
+      final own = clients.where((c) => c.id == ownClientId).firstOrNull;
+      if (own != null && own.channelId != 0) return own.channelId;
+    }
+    if (selectedChannelId != null && selectedChannelId != 0) {
+      return selectedChannelId;
+    }
+    return null;
+  }
+
+  Set<int> _ancestorIds(int channelId) {
+    final byId = {for (final c in widget.channels) c.id: c};
+    final result = <int>{};
+    var current = byId[channelId]?.parentId ?? 0;
+    while (current != 0 && result.add(current)) {
+      current = byId[current]?.parentId ?? 0;
+    }
+    return result;
+  }
+
+  Set<int> _channelsWithActivity(Map<int, List<TsClient>> byChannel) {
+    final active = <int>{};
+    for (final entry in byChannel.entries) {
+      if (entry.value.isNotEmpty && entry.key != 0) {
+        active.add(entry.key);
+      }
+    }
+    final selected = widget.selectedChannelId;
+    if (selected != null && selected != 0) {
+      active.add(selected);
+    }
+    final result = <int>{...active};
+    for (final cid in active) {
+      result.addAll(_ancestorIds(cid));
+    }
+    return result;
+  }
+
+  @override
+  void didUpdateWidget(covariant ChannelTree oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldOwnChannel = _ownChannelId(
+      oldWidget.clients,
+      oldWidget.ownClientId,
+      oldWidget.selectedChannelId,
+    );
+    final newOwnChannel = _ownChannelId(
+      widget.clients,
+      widget.ownClientId,
+      widget.selectedChannelId,
+    );
+    final selectedChanged =
+        widget.selectedChannelId != oldWidget.selectedChannelId &&
+        widget.selectedChannelId != null &&
+        widget.selectedChannelId != 0;
+    final targets = <int>{
+      if (newOwnChannel != null && newOwnChannel != oldOwnChannel)
+        newOwnChannel,
+      if (selectedChanged) widget.selectedChannelId!,
+    };
+    for (final cid in targets) {
+      final ancestors = _ancestorIds(cid);
+      _collapsed.remove(cid);
+      _collapsed.removeAll(ancestors);
+      _expanded.addAll(ancestors);
+    }
+  }
+
   // ─── Drag gesture handling ──────────────────────────────────────────
 
   bool get _dragActive => _dragKind != null;
@@ -497,7 +570,12 @@ class _ChannelTreeState extends State<ChannelTree> {
                     .firstOrNull;
                 if (dragged == null) return const SizedBox.shrink();
                 pill = _dragPill(
-                  dragged.children(widget.channels).isNotEmpty
+                  dragged
+                          .children(
+                            widget.channels,
+                            linkedList: widget.useLinkedListOrder,
+                          )
+                          .isNotEmpty
                       ? Icons.folder
                       : Icons.tag,
                   dragged.name,
@@ -559,13 +637,15 @@ class _ChannelTreeState extends State<ChannelTree> {
         ),
       );
     }
+    final activityIds = _channelsWithActivity(_clientsByChannel);
     return _withOverlays(
       ListView.builder(
         padding: EdgeInsets.zero,
         itemCount: roots.length + 1,
         // Index 0 is the server root node; the channels nest one level below.
-        itemBuilder: (context, index) =>
-            index == 0 ? _buildServerTile() : _buildTile(roots[index - 1], 1),
+        itemBuilder: (context, index) => index == 0
+            ? _buildServerTile()
+            : _buildTile(roots[index - 1], 1, activityIds),
       ),
     );
   }
@@ -619,16 +699,20 @@ class _ChannelTreeState extends State<ChannelTree> {
     );
   }
 
-  Widget _buildTile(TsChannel channel, int depth) {
+  Widget _buildTile(TsChannel channel, int depth, Set<int> activityIds) {
     final al = AppLocalizations.of(context);
-    final children = channel.children(widget.channels);
+    final children = channel.children(
+      widget.channels,
+      linkedList: widget.useLinkedListOrder,
+    );
     final clientsInChannel = _clientsByChannel[channel.id] ?? const [];
     final isSelected = channel.id == widget.selectedChannelId;
     final hasChildren = children.isNotEmpty;
     final hasClients = clientsInChannel.isNotEmpty;
+    final hasActivity = hasClients || activityIds.contains(channel.id);
     // A channel can be folded when it has sub-channels or members.
     final canCollapse = hasChildren || hasClients;
-    final isExpanded = hasClients
+    final isExpanded = hasActivity
         ? !_collapsed.contains(channel.id)
         : _expanded.contains(channel.id);
     // Permission hints arrive shortly after connect (the server pushes them
@@ -679,8 +763,10 @@ class _ChannelTreeState extends State<ChannelTree> {
                   }
                   widget.onChannelTap(channel);
                   // Auto-expand the channel when joining it (also clears a
-                  // manual collapse so the member we "joined to meet" shows).
-                  if (canCollapse && !isExpanded) {
+                  // manual collapse so the member we "joined to meet" or
+                  // ourselves shows).
+                  if (_collapsed.contains(channel.id) ||
+                      (canCollapse && !isExpanded)) {
                     setState(() {
                       _expanded.add(channel.id);
                       _collapsed.remove(channel.id);
@@ -714,13 +800,13 @@ class _ChannelTreeState extends State<ChannelTree> {
                                   if (isExpanded) {
                                     // Remember the collapse against whichever
                                     // default currently applies to the channel.
-                                    if (hasClients) {
+                                    if (hasActivity) {
                                       _collapsed.add(channel.id);
                                     } else {
                                       _expanded.remove(channel.id);
                                     }
                                   } else {
-                                    if (hasClients) {
+                                    if (hasActivity) {
                                       _collapsed.remove(channel.id);
                                     } else {
                                       _expanded.add(channel.id);
@@ -913,7 +999,7 @@ class _ChannelTreeState extends State<ChannelTree> {
                 ),
               ),
             ),
-          ...children.map((ch) => _buildTile(ch, depth + 1)),
+          ...children.map((ch) => _buildTile(ch, depth + 1, activityIds)),
         ],
       ],
     );

@@ -99,10 +99,11 @@ class TsChannel {
   /// when it becomes empty.
   bool get isTemporary => !isPermanent && !isSemiPermanent;
 
-  List<TsChannel> children(List<TsChannel> all) {
+  List<TsChannel> children(List<TsChannel> all, {bool linkedList = true}) {
     return TsChannel.resolveOrder(
       all.where((c) => c.parentId == id).toList()
         ..sort((a, b) => a.id.compareTo(b.id)),
+      linkedList: linkedList,
     );
   }
 

@@ -236,6 +236,12 @@ impl Ts3Session {
             shutdown: shutdown_tx,
         });
 
+        core.book.with_mut(|b| {
+            b.self_member.member_id = Some(MemberId::from_u64(u64::from(clid)));
+            if !hs_opts.nickname.is_empty() {
+                b.self_member.nickname = hs_opts.nickname.clone();
+            }
+        });
         start_pump(&core, &conn, clid, shutdown_rx.clone());
         prime_book(&core, &conn, clid).await;
         core.bus.send(Event::RosterSynced);
@@ -426,6 +432,12 @@ impl Ts3Session {
             *self.conn.write().unwrap() = new_conn.clone();
             self.clid
                 .store(u32::from(new_clid), std::sync::atomic::Ordering::Relaxed);
+            self.core.book.with_mut(|b| {
+                b.self_member.member_id = Some(MemberId::from_u64(u64::from(new_clid)));
+                if !hs_opts.nickname.is_empty() {
+                    b.self_member.nickname = hs_opts.nickname.clone();
+                }
+            });
             start_pump(&self.core, &new_conn, new_clid, shutdown.clone());
             prime_book(&self.core, &new_conn, new_clid).await;
             self.core.bus.send(Event::RosterSynced);
@@ -455,6 +467,11 @@ impl Ts3Session {
             // session additionally reports Reconnected (FEATURES.md §2.4).
             self.core.bus.send(Event::Reconnected);
         }
+    }
+
+    /// Applies raw dump rows (e.g. from a `SyncRoster` probe) to the book mirror.
+    pub fn apply_rows(&self, name: &str, rows: crate::client::Rows) {
+        apply_dump(&self.core, name, rows, self.clid());
     }
 
     /// Raw command escape hatch: execute a command and return its rows.

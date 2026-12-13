@@ -210,6 +210,13 @@ fn hints_from_perms(own_perms: &[TsPerm], table: &[(u64, &str)]) -> u64 {
     bits
 }
 
+fn has_complete_self(clients: &[TsClient], own_client_id: u32) -> bool {
+    own_client_id != 0
+        && clients
+            .iter()
+            .any(|c| c.id == own_client_id && c.channel_id != 0 && !c.nickname.is_empty())
+}
+
 /// Rebuilds the roster JSON (channels + clients) from the univox book mirror.
 /// Field-for-field compatible with the previous tsclientlib-backed version:
 /// ts_ffi.dart parses these structs with hand-written fromJson code, so the
@@ -217,8 +224,8 @@ fn hints_from_perms(own_perms: &[TsPerm], table: &[(u64, &str)]) -> u64 {
 /// groups, talk power, limits) arrive inside `extra` as their raw wire keys.
 fn refresh_from_book(book: &univox_core_ts3::Book) -> (Vec<TsChannel>, Vec<TsClient>) {
     // One consistent read of the mirror: server + channels + members with
-    // their runtime states.
-    let Some((server, channels_raw, members_raw)) = book.with(|b| {
+    // their runtime states + self_member.
+    let Some((server, channels_raw, members_raw, self_member)) = book.with(|b| {
         (
             b.server.clone().unwrap_or_default(),
             b.channels.values().cloned().collect::<Vec<_>>(),
@@ -231,18 +238,11 @@ fn refresh_from_book(book: &univox_core_ts3::Book) -> (Vec<TsChannel>, Vec<TsCli
                     )
                 })
                 .collect::<Vec<_>>(),
+            b.self_member.clone(),
         )
     }) else {
         return (Vec::new(), Vec::new());
     };
-
-    // Per-channel client counts.
-    let mut count: HashMap<u64, u32> = HashMap::new();
-    for (m, _) in &members_raw {
-        if let Some(cid) = m.channel_id.as_ref().and_then(|c| c.as_u64()) {
-            *count.entry(cid).or_insert(0) += 1;
-        }
-    }
 
     // One STATE pass: write the server property snapshot (for the
     // server-settings dialog prefill; a successful serveredit lands here on
@@ -251,7 +251,17 @@ fn refresh_from_book(book: &univox_core_ts3::Book) -> (Vec<TsChannel>, Vec<TsCli
     // fixed cadence, so the old shape — one lock for the groups, one for
     // the perms, one per client — would contend with Dart's poll on big
     // rosters.
-    let (cached_groups, own_perms, client_volumes, client_positions) = {
+    let (
+        state_own_id,
+        state_nickname,
+        self_input_muted,
+        self_output_muted,
+        self_away,
+        cached_groups,
+        own_perms,
+        client_volumes,
+        client_positions,
+    ) = {
         let mut state = STATE.lock();
         // A cleared mirror (univox wipes the book around a temporary
         // disconnect) yields a default Server with an empty name — keep the
@@ -279,12 +289,63 @@ fn refresh_from_book(book: &univox_core_ts3::Book) -> (Vec<TsChannel>, Vec<TsCli
                 .map(|v| v == "1");
         }
         (
+            state.own_client_id,
+            state.nickname.clone(),
+            state.self_input_muted,
+            state.self_output_muted,
+            state.self_away,
             state.server_groups.clone(),
             state.own_perms.clone(),
             state.client_volumes.clone(),
             state.client_positions.clone(),
         )
     };
+    let own_client_id = self_member
+        .member_id
+        .as_ref()
+        .and_then(|m| m.as_u64())
+        .filter(|&id| id != 0)
+        .unwrap_or(state_own_id as u64) as u32;
+    let default_cid = channels_raw
+        .iter()
+        .find(|c| c.is_default)
+        .and_then(|c| c.id.as_u64())
+        .filter(|&c| c != 0);
+    let self_fallback_cid = self_member
+        .channel_id
+        .as_ref()
+        .and_then(|c| c.as_u64())
+        .filter(|&c| c != 0)
+        .or(default_cid);
+    let self_fallback_nick = if !self_member.nickname.is_empty() {
+        self_member.nickname.clone()
+    } else {
+        state_nickname
+    };
+
+    // Per-channel client counts (with the same self-channel fallback so
+    // channel badges stay in sync with the synthesized/completed self row).
+    let mut count: HashMap<u64, u32> = HashMap::new();
+    let mut saw_self = false;
+    for (m, _) in &members_raw {
+        let mid = m.id.as_u64().unwrap_or(0) as u32;
+        let raw_cid = m.channel_id.as_ref().and_then(|c| c.as_u64()).filter(|&c| c != 0);
+        let effective_cid = if own_client_id != 0 && mid == own_client_id {
+            saw_self = true;
+            raw_cid.or(self_fallback_cid)
+        } else {
+            raw_cid
+        };
+        if let Some(cid) = effective_cid {
+            *count.entry(cid).or_insert(0) += 1;
+        }
+    }
+    if own_client_id != 0 && !saw_self && !self_fallback_nick.is_empty() {
+        if let Some(cid) = self_fallback_cid {
+            *count.entry(cid).or_insert(0) += 1;
+        }
+    }
+
     let client_hints = hints_from_perms(&own_perms, &CLIENT_HINT_TABLE);
     let channel_hints = hints_from_perms(&own_perms, &CHANNEL_HINT_TABLE);
 
@@ -335,11 +396,24 @@ fn refresh_from_book(book: &univox_core_ts3::Book) -> (Vec<TsChannel>, Vec<TsCli
             }
         })
         .collect();
-    let clients: Vec<_> = members_raw
+    let mut clients: Vec<_> = members_raw
         .iter()
         .map(|(m, st)| {
             let ex = |k: &str| m.extra.get(k).map(|s| s.as_str());
             let id = m.id.as_u64().unwrap_or(0);
+            let is_own = own_client_id != 0 && id as u32 == own_client_id;
+            let nickname = if is_own && m.nickname.is_empty() {
+                self_fallback_nick.clone()
+            } else {
+                m.nickname.clone()
+            };
+            let channel_id = m
+                .channel_id
+                .as_ref()
+                .and_then(|c| c.as_u64())
+                .filter(|&c| c != 0)
+                .or_else(|| if is_own { self_fallback_cid } else { None })
+                .unwrap_or(0) as u32;
             let uid = ex("client_unique_identifier").filter(|s| !s.is_empty()).map(String::from);
             let cid = id as u16;
             // What WE may do to this client (raw client-permission-hint bits).
@@ -384,8 +458,8 @@ fn refresh_from_book(book: &univox_core_ts3::Book) -> (Vec<TsChannel>, Vec<TsCli
             };
             TsClient {
                 id: id as u32,
-                nickname: m.nickname.clone(),
-                channel_id: m.channel_id.as_ref().and_then(|c| c.as_u64()).unwrap_or(0) as u32,
+                nickname,
+                channel_id,
                 uid,
                 // Empty hash = the server announces no avatar for this client.
                 avatar_hash: ex("client_flag_avatar")
@@ -421,6 +495,39 @@ fn refresh_from_book(book: &univox_core_ts3::Book) -> (Vec<TsChannel>, Vec<TsCli
             }
         })
         .collect();
+    if own_client_id != 0 && !clients.iter().any(|c| c.id == own_client_id) && !self_fallback_nick.is_empty() {
+        if let Some(cid) = self_fallback_cid {
+            let self_cid_u16 = own_client_id as u16;
+            clients.push(TsClient {
+                id: own_client_id,
+                nickname: self_fallback_nick,
+                channel_id: cid as u32,
+                uid: None,
+                avatar_hash: None,
+                database_id: 0,
+                away: self_away,
+                input_muted: self_input_muted,
+                output_muted: self_output_muted,
+                client_type: 0,
+                is_channel_commander: false,
+                is_recording: false,
+                is_priority_speaker: false,
+                talk_power_granted: true,
+                talk_power: 0,
+                permission_hints: client_hints,
+                server_groups: Vec::new(),
+                server_group_names: Vec::new(),
+                channel_group: 0,
+                is_talking: TALKING_CLIENTS
+                    .get(&self_cid_u16)
+                    .map(|t| t.elapsed().as_millis() < 500)
+                    .unwrap_or(false),
+                volume: 0.0,
+                pos_x: None,
+                pos_y: None,
+            });
+        }
+    }
     (channels, clients)
 }
 
@@ -738,10 +845,7 @@ async fn reconcile_tick(
         let state = STATE.lock();
         (
             state.channels.iter().any(|c| c.parent_id == 0),
-            state
-                .clients
-                .iter()
-                .any(|c| c.id == state.own_client_id && state.own_client_id != 0),
+            has_complete_self(&state.clients, state.own_client_id),
         )
     };
     if have_channels && have_self {
@@ -2105,13 +2209,15 @@ async fn handle_command(
         }
         Command::SyncRoster { probe_channels, probe_clients } => {
             // Best-effort re-request of the dumps the mirror is still
-            // missing; the pump applies the response rows to the book and
-            // the next reconciler tick publishes them. Permission denials
-            // (plain guests) are expected — one diag line, no retry.
+            // missing; apply_rows feeds the response directly into the
+            // book and refresh_roster publishes it to Dart immediately.
+            let mut applied = false;
             if probe_channels {
                 match session.exec(Ts3Command::new("channellist").opt("topic")).await {
                     Ok(rows) => {
-                        push_diag(&format!("roster probe: channellist {} rows", rows.len()))
+                        push_diag(&format!("roster probe: channellist {} rows", rows.len()));
+                        session.apply_rows("channellist", rows);
+                        applied = true;
                     }
                     Err(e) => push_diag(&format!(
                         "roster probe: channellist failed: {}",
@@ -2131,13 +2237,18 @@ async fn handle_command(
                     .await
                 {
                     Ok(rows) => {
-                        push_diag(&format!("roster probe: clientlist {} rows", rows.len()))
+                        push_diag(&format!("roster probe: clientlist {} rows", rows.len()));
+                        session.apply_rows("clientlist", rows);
+                        applied = true;
                     }
                     Err(e) => push_diag(&format!(
                         "roster probe: clientlist failed: {}",
                         error_text(&e)
                     )),
                 }
+            }
+            if applied {
+                refresh_roster(&session.book(), generation);
             }
         }
         Command::UsePrivilegeKey { token, op_token } => {
@@ -2417,7 +2528,102 @@ fn parse_or_create_ts3_identity(stored: Option<&str>) -> univox_ts3_proto::Ident
 
 #[cfg(test)]
 mod tests {
-    use super::parse_or_create_ts3_identity;
+    use super::{has_complete_self, parse_or_create_ts3_identity, refresh_from_book};
+    use crate::TsClient;
+    use univox_core_ts3::Book;
+    use univox_core_ts3::id::{ChannelId, MemberId};
+    use univox_core_ts3::model::{Channel, Member};
+
+    fn make_client(id: u32, channel_id: u32, nickname: &str) -> TsClient {
+        TsClient {
+            id,
+            nickname: nickname.to_string(),
+            channel_id,
+            uid: None,
+            avatar_hash: None,
+            database_id: 0,
+            away: false,
+            input_muted: false,
+            output_muted: false,
+            client_type: 0,
+            is_channel_commander: false,
+            is_recording: false,
+            is_priority_speaker: false,
+            talk_power_granted: true,
+            talk_power: 0,
+            permission_hints: 0,
+            server_groups: Vec::new(),
+            server_group_names: Vec::new(),
+            channel_group: 0,
+            is_talking: false,
+            volume: 0.0,
+            pos_x: None,
+            pos_y: None,
+        }
+    }
+
+    #[test]
+    fn has_complete_self_checks_id_channel_and_nickname() {
+        assert!(!has_complete_self(&[], 7));
+        assert!(!has_complete_self(&[make_client(7, 1, "Me")], 0));
+        assert!(!has_complete_self(&[make_client(7, 0, "Me")], 7));
+        assert!(!has_complete_self(&[make_client(7, 1, "")], 7));
+        assert!(has_complete_self(&[make_client(7, 1, "Me")], 7));
+    }
+
+    #[test]
+    fn refresh_from_book_completes_or_synthesizes_self_from_default_channel() {
+        // Case 1: self exists in members with empty nickname and no channel_id.
+        let book = Book::default();
+        book.with_mut(|b| {
+            b.channels.insert(
+                ChannelId::from_u64(3),
+                Channel {
+                    id: ChannelId::from_u64(3),
+                    name: "Lobby".into(),
+                    is_default: true,
+                    ..Default::default()
+                },
+            );
+            b.self_member.member_id = Some(MemberId::from_u64(9));
+            b.self_member.nickname = "Tester".into();
+            b.members.insert(
+                MemberId::from_u64(9),
+                Member {
+                    id: MemberId::from_u64(9),
+                    nickname: String::new(),
+                    channel_id: None,
+                    ..Default::default()
+                },
+            );
+        });
+        let (channels, clients) = refresh_from_book(&book);
+        assert_eq!(channels[0].client_count, 1);
+        let me = clients.iter().find(|c| c.id == 9).expect("self in clients");
+        assert_eq!(me.nickname, "Tester");
+        assert_eq!(me.channel_id, 3);
+
+        // Case 2: self is absent from members, but self_member + default channel exist.
+        let book2 = Book::default();
+        book2.with_mut(|b| {
+            b.channels.insert(
+                ChannelId::from_u64(4),
+                Channel {
+                    id: ChannelId::from_u64(4),
+                    name: "Main".into(),
+                    is_default: true,
+                    ..Default::default()
+                },
+            );
+            b.self_member.member_id = Some(MemberId::from_u64(11));
+            b.self_member.nickname = "Solo".into();
+        });
+        let (channels2, clients2) = refresh_from_book(&book2);
+        assert_eq!(channels2[0].client_count, 1);
+        let me2 = clients2.iter().find(|c| c.id == 11).expect("synthesized self");
+        assert_eq!(me2.nickname, "Solo");
+        assert_eq!(me2.channel_id, 4);
+    }
 
     #[test]
     fn preserves_valid_ts3_identity_json() {

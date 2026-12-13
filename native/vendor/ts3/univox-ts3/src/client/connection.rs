@@ -175,7 +175,7 @@ pub struct UdpConnection {
     close_reason: CloseReason,
 }
 
-const REPLAY_CAPACITY: usize = 128;
+const REPLAY_CAPACITY: usize = 1024;
 
 impl UdpConnection {
     /// Spawn the actor and run the handshake. Resolves once the connection
