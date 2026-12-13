@@ -25,6 +25,7 @@ import '../services/entry_sound_service.dart';
 import '../services/foreground_service.dart';
 import '../services/ft_service.dart';
 import '../services/recording_service.dart';
+import '../services/rtmp_service.dart';
 import '../services/sfx_service.dart';
 
 // ─── Immutable State ────────────────────────────────────────────────
@@ -39,6 +40,12 @@ class TsConnectionState {
   final List<TsClient> clients;
   final List<ChatMessage> messages;
   final int? selectedChannelId;
+
+  /// Current channel ID resolved from our own client entry (falls back to
+  /// [selectedChannelId] during initial handshake transitions).
+  int? get ownChannelId =>
+      clients.where((c) => c.id == ownClientId).firstOrNull?.channelId ??
+      selectedChannelId;
 
   /// Chat conversations that exist this session (`channel`, `server`,
   /// `pm:<clid>`), in tab order. `channel` is always open; `server` opens
@@ -103,6 +110,12 @@ class TsConnectionState {
   /// classifies known WASAPI HRESULTs into a localized hint.
   final String? micError;
 
+  /// Active backend protocol reported on `connected` (`ts3` or `univox`).
+  final ServerProtocol activeProtocol;
+
+  bool get isUnivox => activeProtocol == ServerProtocol.univox;
+  bool get isTs3 => activeProtocol == ServerProtocol.ts3;
+
   const TsConnectionState({
     this.connected = false,
     this.connecting = false,
@@ -135,6 +148,7 @@ class TsConnectionState {
     this.micGain = 1.0,
     this.micRms = 0.0,
     this.micError,
+    this.activeProtocol = ServerProtocol.ts3,
   });
 
   TsConnectionState copyWith({
@@ -169,6 +183,7 @@ class TsConnectionState {
     double? micGain,
     double? micRms,
     Object? micError = _sentinel,
+    ServerProtocol? activeProtocol,
   }) => TsConnectionState(
     connected: connected ?? this.connected,
     connecting: connecting ?? this.connecting,
@@ -207,6 +222,7 @@ class TsConnectionState {
     micGain: micGain ?? this.micGain,
     micRms: micRms ?? this.micRms,
     micError: micError == _sentinel ? this.micError : micError as String?,
+    activeProtocol: activeProtocol ?? this.activeProtocol,
   );
 }
 
@@ -326,8 +342,8 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
   // channel id. Cleared on disconnect; deliberately never persisted to disk.
   final Map<int, String> _channelPasswords = {};
   // Id of the server whose one-time privilege key (token) was submitted with
-  // the current connect attempt; cleared from the server entry once the
-  // connection succeeds.
+  // the current connect attempt; cleared from the server entry when a TS3
+  // connection succeeds (kept on Univox because admin_token is reusable).
   String? _pendingTokenServerId;
   // True when the current connect attempt carried a pre-filled token in
   // clientinit — suppresses the post-connect privilege-key prompt for that
@@ -414,9 +430,10 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     String? password,
     String? token,
     String? serverId,
+    ServerProtocol protocol = ServerProtocol.ts3,
   }) async {
     debugPrint(
-      'TS: connect($address, $nickname, ch=$channel, token=${token != null})',
+      'TS: connect($address, $nickname, ch=$channel, token=${token != null}, proto=${protocol.wireValue})',
     );
     state = state.copyWith(connecting: true, error: null);
     _pendingTokenServerId = token != null ? serverId : null;
@@ -463,6 +480,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
       channel: channel,
       password: password,
       token: token,
+      protocol: protocol.wireValue,
     );
     debugPrint('TS: connect result = $resultJson');
     final result = jsonDecode(resultJson) as Map<String, dynamic>;
@@ -622,6 +640,11 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         final ownClient = clients.where((c) => c.id == ownId).firstOrNull;
         final joinedChannelId = ownClient?.channelId;
 
+        final isUnivox = (event['protocol'] as String?) == 'univox';
+        final resolvedProtocol = isUnivox
+            ? ServerProtocol.univox
+            : ServerProtocol.ts3;
+
         state = state.copyWith(
           connecting: false,
           connected: true,
@@ -630,6 +653,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
           channels: channels,
           clients: clients,
           selectedChannelId: joinedChannelId,
+          activeProtocol: resolvedProtocol,
           // Offer the privilege-key dialog only when the server asks AND we
           // did not already hand it a key in clientinit.
           askForPrivilegeKey:
@@ -637,12 +661,12 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
               !_clientinitTokenSubmitted,
         );
 
-        // The privilege key was redeemed by the server during the handshake —
-        // privilege keys are one-time, so drop it from the saved server.
+        // TS3 privilege keys are one-time, so drop them on TS3 connect;
+        // Univox admin_token is reusable across sessions, so preserve it.
         final tokenServerId = _pendingTokenServerId;
         _pendingTokenServerId = null;
         _clientinitTokenSubmitted = false;
-        if (tokenServerId != null) {
+        if (!isUnivox && tokenServerId != null) {
           final servers = ref.read(serverListProvider).servers;
           final idx = servers.indexWhere((s) => s.id == tokenServerId);
           if (idx >= 0) {
@@ -650,6 +674,12 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
                 .read(serverListProvider.notifier)
                 .updateServer(servers[idx].copyWith(clearToken: true));
           }
+        }
+
+        if (isUnivox) {
+          RtmpService.instance.syncFromNative();
+        } else {
+          RtmpService.instance.reset();
         }
 
         // Kick off avatar downloads right away (the poll loop would catch
@@ -682,7 +712,9 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         // Battery-optimization exemption is requested AFTER the first-connect
         // OEM guide dialog (server_screen._maybeShowOemGuide), so the user
         // knows why the system settings page opens.
-        _saveIdentity();
+        if (!isUnivox) {
+          _saveIdentity();
+        }
         // Pull our own directly-assigned permissions (clientpermlist answer
         // is requested by the Rust side on connect; read it back now).
         refreshOwnPerms();
@@ -903,6 +935,40 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         RecordingService.instance.handleEvent(event);
         break;
 
+      case 'rtmp_streams_updated':
+      case 'rtmp_stream_started':
+      case 'rtmp_stream_stopped':
+      case 'rtmp_ticket':
+      case 'rtmp_op':
+      case 'rtmp_push_state':
+        RtmpService.instance.handleEvent(event);
+        if (type == 'rtmp_stream_started') {
+          final raw = event['stream'];
+          if (raw is Map<String, dynamic>) {
+            final cid = (raw['channel_id'] as num?)?.toInt() ?? 0;
+            if (cid > 0 && cid == state.ownChannelId) {
+              final nick = (raw['publisher_nickname'] as String?) ?? '';
+              final title = (raw['title'] as String?) ?? '';
+              final suffix = title.isNotEmpty ? ': $title' : '';
+              final text =
+                  _l10n?.rtmpSystemStarted(nick, suffix) ??
+                  '$nick started a live stream$suffix';
+              _appendSystemMessage('channel', text);
+            }
+          }
+        } else if (type == 'rtmp_stream_stopped') {
+          final cid = (event['channel_id'] as num?)?.toInt() ?? 0;
+          if (cid > 0 && cid == state.ownChannelId) {
+            final reason = (event['reason'] as String?) ?? '';
+            final detail = reason.isNotEmpty ? ' ($reason)' : '';
+            final text =
+                _l10n?.rtmpSystemStopped(detail) ??
+                'Live stream stopped$detail';
+            _appendSystemMessage('channel', text);
+          }
+        }
+        break;
+
       case 'perm_op':
         // Result of a permission-management command (group add/remove,
         // channel group set/clear, channel perm grant/revoke). Resolves the
@@ -1008,6 +1074,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     _audioService = null;
     ForegroundService.stop();
     RecordingService.instance.reset();
+    RtmpService.instance.reset();
     _channelPasswords.clear();
     ref.read(avatarCacheProvider.notifier).reset();
     for (final c in _permCompleters.values) {

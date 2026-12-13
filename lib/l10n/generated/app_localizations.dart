@@ -2299,6 +2299,300 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Session audio is buffered while connected: save the last minutes at any time, and optionally start a recording with that prefix. Each user is kept as a separate track.'**
   String get recordingBacktrackHint;
+
+  /// No description provided for @rtmpLiveBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'LIVE'**
+  String get rtmpLiveBadge;
+
+  /// No description provided for @rtmpWatchStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch live stream'**
+  String get rtmpWatchStream;
+
+  /// No description provided for @rtmpStartStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Start video stream'**
+  String get rtmpStartStream;
+
+  /// No description provided for @rtmpStopStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop live stream'**
+  String get rtmpStopStream;
+
+  /// No description provided for @rtmpPublishTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Start Video Stream'**
+  String get rtmpPublishTitle;
+
+  /// No description provided for @rtmpTabVideoFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Video file'**
+  String get rtmpTabVideoFile;
+
+  /// No description provided for @rtmpTabExternal.
+  ///
+  /// In en, this message translates to:
+  /// **'OBS / External'**
+  String get rtmpTabExternal;
+
+  /// No description provided for @rtmpPickVideoFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose video file'**
+  String get rtmpPickVideoFile;
+
+  /// No description provided for @rtmpNoFileSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'No video file selected'**
+  String get rtmpNoFileSelected;
+
+  /// No description provided for @rtmpStreamTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream title (optional)'**
+  String get rtmpStreamTitle;
+
+  /// No description provided for @rtmpStreamPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream password (optional)'**
+  String get rtmpStreamPassword;
+
+  /// No description provided for @rtmpLoopVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Loop video'**
+  String get rtmpLoopVideo;
+
+  /// No description provided for @rtmpStartPush.
+  ///
+  /// In en, this message translates to:
+  /// **'Start streaming'**
+  String get rtmpStartPush;
+
+  /// No description provided for @rtmpGenerateKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate stream key'**
+  String get rtmpGenerateKey;
+
+  /// No description provided for @rtmpServerUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Server URL'**
+  String get rtmpServerUrl;
+
+  /// No description provided for @rtmpStreamKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream key'**
+  String get rtmpStreamKey;
+
+  /// No description provided for @rtmpFullUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'RTMP URL'**
+  String get rtmpFullUrl;
+
+  /// No description provided for @rtmpCopyUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy RTMP URL'**
+  String get rtmpCopyUrl;
+
+  /// No description provided for @rtmpCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied to clipboard'**
+  String get rtmpCopied;
+
+  /// No description provided for @rtmpOpenExternal.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in external player'**
+  String get rtmpOpenExternal;
+
+  /// No description provided for @rtmpOpenExternalFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'No external RTMP player found; URL copied'**
+  String get rtmpOpenExternalFailed;
+
+  /// No description provided for @rtmpExternalReadyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste Server URL and Stream Key into OBS or FFmpeg to start publishing.'**
+  String get rtmpExternalReadyHint;
+
+  /// No description provided for @rtmpConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting to stream…'**
+  String get rtmpConnecting;
+
+  /// No description provided for @rtmpRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get rtmpRetry;
+
+  /// No description provided for @rtmpPasswordPromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream password'**
+  String get rtmpPasswordPromptTitle;
+
+  /// No description provided for @rtmpPasswordPromptHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter password to watch this stream'**
+  String get rtmpPasswordPromptHint;
+
+  /// No description provided for @rtmpJoinChannelFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Join \"{channel}\" first to watch or publish its live stream?'**
+  String rtmpJoinChannelFirst(String channel);
+
+  /// No description provided for @rtmpJoinAndContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Join channel'**
+  String get rtmpJoinAndContinue;
+
+  /// No description provided for @rtmpStreamingFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming {file}'**
+  String rtmpStreamingFile(String file);
+
+  /// No description provided for @rtmpExternalPublishing.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for OBS / external stream'**
+  String get rtmpExternalPublishing;
+
+  /// No description provided for @rtmpChannelLiveBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Live by {nickname}'**
+  String rtmpChannelLiveBy(String nickname);
+
+  /// No description provided for @rtmpStreamEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Live stream ended'**
+  String get rtmpStreamEnded;
+
+  /// No description provided for @rtmpStreamEndedWithReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Live stream ended: {reason}'**
+  String rtmpStreamEndedWithReason(String reason);
+
+  /// No description provided for @rtmpLeftChannelNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Left the live channel — playback stopped'**
+  String get rtmpLeftChannelNotice;
+
+  /// No description provided for @rtmpSystemStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'{nickname} started a live stream{title}'**
+  String rtmpSystemStarted(String nickname, String title);
+
+  /// No description provided for @rtmpSystemStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Live stream stopped{reason}'**
+  String rtmpSystemStopped(String reason);
+
+  /// No description provided for @rtmpErrAlreadyActive.
+  ///
+  /// In en, this message translates to:
+  /// **'This channel already has an active stream'**
+  String get rtmpErrAlreadyActive;
+
+  /// No description provided for @rtmpErrNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No active stream in this channel'**
+  String get rtmpErrNotFound;
+
+  /// No description provided for @rtmpErrInvalidPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect stream password'**
+  String get rtmpErrInvalidPassword;
+
+  /// No description provided for @rtmpErrDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'RTMP streaming is disabled on this server'**
+  String get rtmpErrDisabled;
+
+  /// No description provided for @rtmpErrNotInChannel.
+  ///
+  /// In en, this message translates to:
+  /// **'You must be in this channel to access its stream'**
+  String get rtmpErrNotInChannel;
+
+  /// No description provided for @rtmpSyncLive.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync to live'**
+  String get rtmpSyncLive;
+
+  /// No description provided for @rtmpExpiresIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Expires in {time}'**
+  String rtmpExpiresIn(String time);
+
+  /// No description provided for @rtmpKeyExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream key expired — generate a new one'**
+  String get rtmpKeyExpired;
+
+  /// No description provided for @rtmpRegenerateKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate key'**
+  String get rtmpRegenerateKey;
+
+  /// No description provided for @serverProtocol.
+  ///
+  /// In en, this message translates to:
+  /// **'Server protocol'**
+  String get serverProtocol;
+
+  /// No description provided for @protocolAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get protocolAuto;
+
+  /// No description provided for @protocolTs3.
+  ///
+  /// In en, this message translates to:
+  /// **'TeamSpeak 3'**
+  String get protocolTs3;
+
+  /// No description provided for @protocolUnivox.
+  ///
+  /// In en, this message translates to:
+  /// **'Univox'**
+  String get protocolUnivox;
 }
 
 class _AppLocalizationsDelegate

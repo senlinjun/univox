@@ -288,6 +288,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       password: server.password,
       token: server.token,
       serverId: server.id,
+      protocol: server.protocol,
     );
 
     if (context.mounted) {

@@ -13,6 +13,30 @@ class ServerPorts {
 
   /// File transfer port, TCP.
   static const int fileTransfer = 30033;
+
+  /// RTMP 1.0 streaming port, TCP.
+  static const int rtmp = 1935;
+}
+
+/// Wire backend protocol used to connect to a [Server].
+enum ServerProtocol {
+  ts3,
+  univox,
+  auto;
+
+  String get wireValue => switch (this) {
+    ServerProtocol.ts3 => 'ts3',
+    ServerProtocol.univox => 'univox',
+    ServerProtocol.auto => 'auto',
+  };
+
+  /// Defaults missing or unknown saved values to [ServerProtocol.ts3] so
+  /// pre-dual-protocol server bookmarks keep connecting to TS3.
+  static ServerProtocol fromString(String? value) => switch (value?.trim()) {
+    'univox' => ServerProtocol.univox,
+    'auto' => ServerProtocol.auto,
+    _ => ServerProtocol.ts3,
+  };
 }
 
 class Server {
@@ -33,6 +57,7 @@ class Server {
   final int? serverQueryPort;
   final int? serverQuerySshPort;
   final int? fileTransferPort;
+  final ServerProtocol protocol;
 
   Server({
     required this.id,
@@ -46,11 +71,16 @@ class Server {
     this.serverQueryPort,
     this.serverQuerySshPort,
     this.fileTransferPort,
+    this.protocol = ServerProtocol.ts3,
   });
 
   /// `clearToken` exists because `token: null` would keep the old value
   /// (the usual copyWith trap); it explicitly drops the one-time key.
-  Server copyWith({String? token, bool clearToken = false}) => Server(
+  Server copyWith({
+    String? token,
+    bool clearToken = false,
+    ServerProtocol? protocol,
+  }) => Server(
     id: id,
     name: name,
     address: address,
@@ -62,6 +92,7 @@ class Server {
     serverQueryPort: serverQueryPort,
     serverQuerySshPort: serverQuerySshPort,
     fileTransferPort: fileTransferPort,
+    protocol: protocol ?? this.protocol,
   );
 
   /// Address with the custom voice port embedded. univox's address parser
@@ -107,6 +138,7 @@ class Server {
     'serverQueryPort': serverQueryPort,
     'serverQuerySshPort': serverQuerySshPort,
     'fileTransferPort': fileTransferPort,
+    'protocol': protocol.wireValue,
   };
 
   factory Server.fromJson(Map<String, dynamic> json) => Server(
@@ -123,5 +155,6 @@ class Server {
     serverQueryPort: json['serverQueryPort'] as int?,
     serverQuerySshPort: json['serverQuerySshPort'] as int?,
     fileTransferPort: json['fileTransferPort'] as int?,
+    protocol: ServerProtocol.fromString(json['protocol'] as String?),
   );
 }

@@ -106,15 +106,23 @@ class TsChannel {
     );
   }
 
-  /// Resolves the TS3 sibling order chain. TS3 orders siblings as a linked
-  /// list — each channel's `order` is the id of the channel it comes AFTER —
-  /// so a numeric sort of the raw order values is wrong whenever channel ids
-  /// are not creation-ordered (deleted and re-created channels). Walks from
-  /// the head (order pointing outside the sibling set) along the pointers;
-  /// anything unresolvable (dangling or cyclic) is appended sorted by raw
-  /// order value, then id.
-  static List<TsChannel> resolveOrder(List<TsChannel> siblings) {
+  /// Resolves sibling channel ordering:
+  /// - [linkedList] = `true` (TeamSpeak 3): each channel's `order` is the id
+  ///   of the sibling it comes AFTER. Walks from chain heads along pointers;
+  ///   any cyclic/dangling tail is sorted by `(order, id)`.
+  /// - [linkedList] = `false` (Univox): numeric sort by `(order, id)`.
+  static List<TsChannel> resolveOrder(
+    List<TsChannel> siblings, {
+    bool linkedList = true,
+  }) {
     if (siblings.length <= 1) return siblings;
+    if (!linkedList) {
+      return List<TsChannel>.of(siblings)..sort(
+        (a, b) => a.order != b.order
+            ? a.order.compareTo(b.order)
+            : a.id.compareTo(b.id),
+      );
+    }
     final ids = siblings.map((c) => c.id).toSet();
     final heads = siblings.where((c) => !ids.contains(c.order)).toList()
       ..sort(
