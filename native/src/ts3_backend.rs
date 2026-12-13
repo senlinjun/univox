@@ -528,12 +528,11 @@ pub(crate) async fn do_connect(
     // The Dart side persists the identity in the tsclientlib/tsproto JSON
     // shape ({key, counter, max_counter}); univox parses and re-serializes
     // that exact format, so the stored string round-trips unchanged.
-    let identity_json = IDENTITY_STASH.lock().take();
-    let identity = match identity_json.as_deref().filter(|s| !s.is_empty()) {
-        Some(json) => univox_ts3_proto::Identity::from_tsclientlib_json(json)
-            .map_err(|e| format!("bad stored identity: {e}"))?,
-        None => univox_ts3_proto::Identity::create(),
-    };
+    // An earlier Univox-only build could persist a plain `uvx_...` UID into
+    // `client_identity`, so non-JSON / invalid stored strings fall back to a
+    // fresh TS3 identity rather than failing the connect attempt.
+    let identity_json = IDENTITY_STASH.lock().clone();
+    let identity = parse_or_create_ts3_identity(identity_json.as_deref());
 
     let mut opts = ConnectOptions::new(format!("{}:{}", parsed.host, port))
         .nickname(nickname.clone());
@@ -2396,5 +2395,47 @@ async fn handle_command(
         }
     }
     false
+}
+
+/// Parses a persisted TS3 identity JSON string (`{key, counter, max_counter}`),
+/// falling back to a freshly generated identity when absent or malformed (such
+/// as a legacy `uvx_...` UID written by a Univox-only build).
+fn parse_or_create_ts3_identity(stored: Option<&str>) -> univox_ts3_proto::Identity {
+    match stored.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(json) => match univox_ts3_proto::Identity::from_tsclientlib_json(json) {
+            Ok(id) => id,
+            Err(e) => {
+                push_diag(&format!(
+                    "TS3: stored identity is not valid TS3 JSON ({e}), generating fresh identity"
+                ));
+                univox_ts3_proto::Identity::create()
+            }
+        },
+        None => univox_ts3_proto::Identity::create(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_or_create_ts3_identity;
+
+    #[test]
+    fn preserves_valid_ts3_identity_json() {
+        let original = univox_ts3_proto::Identity::create();
+        let json = original.to_tsclientlib_json();
+        let parsed = parse_or_create_ts3_identity(Some(&json));
+        assert_eq!(parsed.to_tsclientlib_json(), json);
+    }
+
+    #[test]
+    fn regenerates_identity_when_stored_value_is_missing_or_univox_uid() {
+        for raw in [None, Some(""), Some("   "), Some("uvx_1234567890abcdef")] {
+            let id = parse_or_create_ts3_identity(raw);
+            let roundtrip = univox_ts3_proto::Identity::from_tsclientlib_json(
+                &id.to_tsclientlib_json(),
+            );
+            assert!(roundtrip.is_ok(), "fresh fallback identity must serialize as valid TS3 JSON");
+        }
+    }
 }
 
