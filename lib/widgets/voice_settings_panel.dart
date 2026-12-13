@@ -4,21 +4,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
-
 import '../models/ts_state.dart';
 import '../models/vad_settings.dart';
 import '../services/mic_error.dart';
 import '../services/ts_ffi.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 /// Shared mic voice settings panel, modeled after the TeamSpeak client's
 /// capture options: transmission mode (PTT / voice activation with auto,
-/// volume-gate and hybrid modes), a dB sensitivity slider over a dBFS level
-/// meter with noise-floor and gate markers, a "measure noise floor"
+/// volume-gate and hybrid modes), a dB sensitivity slider over a dBFS bar
+/// chart with noise-floor and gate markers, a "measure noise floor"
 /// calibration flow (TS's "Begin test"), AGC and noise-suppression toggles,
 /// a response-speed preset and the mic gain slider.
-///
-/// Used by the server screen's long-press-mic bottom sheet and by the
-/// settings screen.
 class VoiceSettingsPanel extends StatefulWidget {
   const VoiceSettingsPanel({
     super.key,
@@ -52,10 +50,6 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
   Timer? _calTimer;
   Timer? _sampleTimer;
 
-  /// VAD status fetched directly from the native pipeline while the panel is
-  /// open without a connection. The notifier's 200 ms poll only runs between
-  /// connect and disconnect, so the settings mic test — unconnected by
-  /// design — would otherwise never see a level, noise floor or AGC gain.
   VadStatusData _localStatus = VadStatusData();
   String? _lastLocalStatusJson;
   Timer? _statusTimer;
@@ -75,7 +69,7 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
             jsonDecode(statusJson) as Map<String, dynamic>,
           );
         });
-      } catch (_) {} // status is cosmetic — never crash the panel
+      } catch (_) {}
     });
   }
 
@@ -87,16 +81,12 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
     super.dispose();
   }
 
-  /// Status source for meter, calibration and AGC readout: while connected
-  /// the notifier poll keeps [TsConnectionState.vadStatus] fresh; without a
-  /// connection this panel polls the native pipeline itself.
   VadStatusData get _status =>
       widget.conn.connected ? widget.conn.vadStatus : _localStatus;
 
   void _startCalibration() {
     _calTimer?.cancel();
     _sampleTimer?.cancel();
-    // Fresh noise-floor tracking — the 2 s quiet phase rebuilds it.
     TsNative.resetVad();
     _measuredNoiseDb = 0.0;
     _measuredSpeechDb = -90.0;
@@ -109,8 +99,9 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
           _measuredNoiseDb = db;
         }
       } else if (_calPhase == _CalPhase.speak) {
-        if (status.levelDb > _measuredSpeechDb)
+        if (status.levelDb > _measuredSpeechDb) {
           _measuredSpeechDb = status.levelDb;
+        }
       }
     });
     _calTimer = Timer(_quietPhase, () {
@@ -136,15 +127,8 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (widget.showTitle) ...[
-          Text(
-            al.voiceSettings,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 16),
+          Text(al.voiceSettings, style: GraphiteType.moduleHead()),
+          const SizedBox(height: 14),
         ],
         // PTT / VA mode toggle
         Row(
@@ -152,30 +136,31 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
           children: [
             Text(
               al.pttMode,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
+              style: GraphiteType.rowLabel(color: GraphiteColors.ink),
             ),
             Switch(
               value: conn.pttMode,
-              activeTrackColor: Colors.blue,
-              onChanged: (v) => widget.notifier.togglePttMode(),
+              onChanged: (_) => widget.notifier.togglePttMode(),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        const GraphiteHairline(),
+        const SizedBox(height: 8),
         // VAD enable/disable
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
               al.voiceActivation,
-              style: TextStyle(
-                color: conn.pttMode ? Colors.grey : Colors.white,
-                fontSize: 14,
+              style: GraphiteType.rowLabel(
+                color: conn.pttMode
+                    ? GraphiteColors.tertiary
+                    : GraphiteColors.ink,
               ),
             ),
             Switch(
               value: settings.enabled,
-              activeTrackColor: Colors.blue,
               onChanged: conn.pttMode
                   ? null
                   : (v) => widget.notifier.setVadEnabled(v),
@@ -183,45 +168,27 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
           ],
         ),
         const SizedBox(height: 12),
-        // Transmission mode (TS 3.5+ "Automatic / Volume gate / Hybrid")
-        SegmentedButton<VadMode>(
-          segments: [
-            ButtonSegment(
-              value: VadMode.auto,
-              label: Text(al.vadModeAuto),
-              enabled: vadControlsEnabled,
-            ),
-            ButtonSegment(
-              value: VadMode.gate,
-              label: Text(al.vadModeGate),
-              enabled: vadControlsEnabled,
-            ),
-            ButtonSegment(
-              value: VadMode.hybrid,
-              label: Text(al.vadModeHybrid),
-              enabled: vadControlsEnabled,
-            ),
+        // Transmission mode chips
+        GraphiteChipSelector<VadMode>(
+          enabled: vadControlsEnabled,
+          selected: settings.mode,
+          options: [
+            GraphiteChipOption(value: VadMode.auto, label: al.vadModeAuto),
+            GraphiteChipOption(value: VadMode.gate, label: al.vadModeGate),
+            GraphiteChipOption(value: VadMode.hybrid, label: al.vadModeHybrid),
           ],
-          selected: {settings.mode},
-          showSelectedIcon: false,
-          onSelectionChanged: vadControlsEnabled
-              ? (selection) => widget.notifier.setVadMode(selection.first)
-              : null,
+          onChanged: (mode) => widget.notifier.setVadMode(mode),
         ),
         const SizedBox(height: 16),
         // dB level meter with noise-floor + gate markers
         _buildMeter(context, conn, settings),
-        const SizedBox(height: 8),
-        // Sensitivity (activation level) slider — TS semantics: higher =
-        // less sensitive. Meaningless in auto mode (no volume gate there).
+        const SizedBox(height: 10),
+        // Sensitivity (activation level) slider
         Row(
           children: [
             SizedBox(
               width: 72,
-              child: Text(
-                al.vadSensitivity,
-                style: const TextStyle(color: Colors.grey, fontSize: 12),
-              ),
+              child: Text(al.vadSensitivity, style: GraphiteType.meta()),
             ),
             Expanded(
               child: Slider(
@@ -234,123 +201,103 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
               ),
             ),
             SizedBox(
-              width: 58,
+              width: 54,
               child: Text(
                 '${settings.activationDb.round()} dB',
-                style: const TextStyle(color: Colors.grey, fontSize: 11),
+                style: GraphiteType.monoIndex(color: GraphiteColors.ink),
                 textAlign: TextAlign.end,
               ),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        // Calibration (TS "Begin test"): 2 s quiet, 4 s speech.
         _buildCalibration(context, al),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
+        const GraphiteHairline(),
+        const SizedBox(height: 10),
         // AGC
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
               al.agcLabel,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
+              style: GraphiteType.rowLabel(color: GraphiteColors.ink),
             ),
             Row(
               children: [
                 if (settings.agcEnabled)
                   Text(
                     al.agcGainNow(_status.agcGainDb.toStringAsFixed(1)),
-                    style: const TextStyle(color: Colors.grey, fontSize: 11),
+                    style: GraphiteType.monoIndex(
+                      color: GraphiteColors.secondary,
+                    ),
                   ),
                 const SizedBox(width: 8),
                 Switch(
                   value: settings.agcEnabled,
-                  activeTrackColor: Colors.blue,
                   onChanged: (v) => widget.notifier.setAgcEnabled(v),
                 ),
               ],
             ),
           ],
         ),
-        // Noise suppression (RNNoise denoise on the uplink)
+        // Noise suppression
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
               al.denoiseLabel,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
+              style: GraphiteType.rowLabel(color: GraphiteColors.ink),
             ),
             Switch(
               value: settings.denoiseEnabled,
-              activeTrackColor: Colors.blue,
               onChanged: (v) => widget.notifier.setDenoiseEnabled(v),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        // Response speed preset (tail / preroll / onset confirmation)
-        Row(
-          children: [
-            SizedBox(
-              width: 72,
-              child: Text(
-                al.vadResponseSpeed,
-                style: const TextStyle(color: Colors.grey, fontSize: 12),
-              ),
+        const GraphiteHairline(),
+        const SizedBox(height: 12),
+        // Response speed preset
+        Text(al.vadResponseSpeed, style: GraphiteType.meta()),
+        const SizedBox(height: 8),
+        GraphiteChipSelector<VadPreset>(
+          selected: settings.preset,
+          options: [
+            GraphiteChipOption(value: VadPreset.fast, label: al.vadPresetFast),
+            GraphiteChipOption(
+              value: VadPreset.standard,
+              label: al.vadPresetStandard,
             ),
-            Expanded(
-              child: SegmentedButton<VadPreset>(
-                segments: [
-                  ButtonSegment(
-                    value: VadPreset.fast,
-                    label: Text(al.vadPresetFast),
-                  ),
-                  ButtonSegment(
-                    value: VadPreset.standard,
-                    label: Text(al.vadPresetStandard),
-                  ),
-                  ButtonSegment(
-                    value: VadPreset.robust,
-                    label: Text(al.vadPresetRobust),
-                  ),
-                ],
-                selected: {settings.preset},
-                showSelectedIcon: false,
-                onSelectionChanged: (selection) =>
-                    widget.notifier.setVadPreset(selection.first),
-              ),
+            GraphiteChipOption(
+              value: VadPreset.robust,
+              label: al.vadPresetRobust,
             ),
           ],
+          onChanged: (preset) => widget.notifier.setVadPreset(preset),
         ),
-        const SizedBox(height: 4),
-        Text(
-          al.vadPresetHint,
-          style: const TextStyle(color: Colors.grey, fontSize: 11),
-        ),
-        const SizedBox(height: 12),
-        // Mic capture failure (desktop): shows *why* the level bar is flat.
+        const SizedBox(height: 8),
+        Text(al.vadPresetHint, style: GraphiteType.meta(fontSize: 12)),
         _buildMicError(context),
         const SizedBox(height: 12),
+        const GraphiteHairline(),
+        const SizedBox(height: 8),
         // Mic gain slider
         Row(
           children: [
-            Text(
-              al.micGain,
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
-            ),
+            Text(al.micGain, style: GraphiteType.meta()),
             Expanded(
               child: Slider(
                 value: conn.micGain,
                 min: 0.0,
                 max: 2.0,
                 divisions: 40,
-                activeColor: Colors.blue,
                 onChanged: (v) => widget.notifier.setMicGain(v),
               ),
             ),
             Text(
               conn.micGain.toStringAsFixed(2),
-              style: const TextStyle(color: Colors.grey, fontSize: 11),
+              style: GraphiteType.monoIndex(color: GraphiteColors.ink),
             ),
           ],
         ),
@@ -358,9 +305,8 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
     );
   }
 
-  /// Horizontal dBFS meter (−80..0) showing the live level, the tracked
-  /// noise floor (orange tick) and the gate threshold (blue tick). Replaces
-  /// the old linear-RMS bar + ×5 display hack.
+  /// Vertical bar dBFS meter (-80..0) showing live level, tracked noise
+  /// floor marker, and gate threshold marker.
   Widget _buildMeter(
     BuildContext context,
     TsConnectionState conn,
@@ -378,52 +324,15 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
 
     return Row(
       children: [
-        SizedBox(
-          width: 60,
-          child: Text(
-            al.level,
-            style: const TextStyle(color: Colors.grey, fontSize: 11),
-          ),
-        ),
+        SizedBox(width: 60, child: Text(al.level, style: GraphiteType.meta())),
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              double x(double frac) =>
-                  (frac.clamp(0.0, 1.0)) * constraints.maxWidth - 1;
-              return Stack(
-                alignment: Alignment.centerLeft,
-                children: [
-                  LinearProgressIndicator(
-                    value: fill,
-                    backgroundColor: Colors.grey[800],
-                    color: status.speaking && micActive
-                        ? Colors.blue
-                        : Colors.grey,
-                    minHeight: 6,
-                  ),
-                  // Tracked noise floor
-                  Positioned(
-                    left: x(noiseFrac),
-                    child: Container(
-                      width: 2,
-                      height: 12,
-                      color: Colors.orange,
-                    ),
-                  ),
-                  // Gate threshold
-                  Positioned(
-                    left: x(gateFrac),
-                    child: Container(
-                      width: 2,
-                      height: 12,
-                      color: settings.enabled && settings.mode != VadMode.auto
-                          ? Colors.blue
-                          : Colors.grey,
-                    ),
-                  ),
-                ],
-              );
-            },
+          child: GraphiteLevelChart(
+            value: fill,
+            speaking: status.speaking && micActive,
+            noiseFrac: noiseFrac,
+            gateFrac: gateFrac,
+            gateActive: settings.enabled && settings.mode != VadMode.auto,
+            height: 28,
           ),
         ),
       ],
@@ -436,21 +345,38 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
       case _CalPhase.idle:
         return Align(
           alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            icon: const Icon(Icons.graphic_eq, size: 18),
-            label: Text(al.vadCalibrate),
-            onPressed: () => _startCalibration(),
+          child: GraphitePillButton.compact(
+            icon: Icons.graphic_eq_rounded,
+            label: al.vadCalibrate,
+            variant: GraphitePillVariant.ghost,
+            onPressed: _startCalibration,
           ),
         );
       case _CalPhase.quiet:
-        return Text(
-          al.vadCalibrateQuiet,
-          style: const TextStyle(color: Colors.orange, fontSize: 12),
+        return Row(
+          children: [
+            const GraphiteStepIcon(state: GraphiteStepState.active),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                al.vadCalibrateQuiet,
+                style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+              ),
+            ),
+          ],
         );
       case _CalPhase.speak:
-        return Text(
-          al.vadCalibrateSpeak,
-          style: const TextStyle(color: Colors.blue, fontSize: 12),
+        return Row(
+          children: [
+            const GraphiteStepIcon(state: GraphiteStepState.question),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                al.vadCalibrateSpeak,
+                style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+              ),
+            ),
+          ],
         );
       case _CalPhase.done:
         final recommended = VadSettings.recommendActivationDb(
@@ -459,23 +385,30 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
         );
         return Row(
           children: [
+            const GraphiteStepIcon(state: GraphiteStepState.done),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 al.vadCalibrateResult(
                   _measuredNoiseDb.round().toString(),
                   _measuredSpeechDb.round().toString(),
                 ),
-                style: const TextStyle(color: Colors.grey, fontSize: 12),
+                style: GraphiteType.meta(
+                  color: GraphiteColors.secondary,
+                  tabularDigits: true,
+                ),
               ),
             ),
-            TextButton(
+            const SizedBox(width: 8),
+            GraphitePillButton.compact(
+              label: al.vadCalibrateApply,
+              variant: GraphitePillVariant.primary,
               onPressed: conn.pttMode
                   ? null
                   : () {
                       widget.notifier.applyCalibratedActivation(recommended);
                       setState(() => _calPhase = _CalPhase.idle);
                     },
-              child: Text(al.vadCalibrateApply),
             ),
           ],
         );
@@ -490,10 +423,10 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
         ? al.micPrivacyHint
         : raw;
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.only(top: 10),
       child: Text(
         text,
-        style: const TextStyle(color: Colors.redAccent, fontSize: 11),
+        style: GraphiteType.meta(color: GraphiteColors.ink, fontSize: 12.5),
       ),
     );
   }

@@ -5,6 +5,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 import 'package:http/http.dart' as http;
 import 'package:ota_update/ota_update.dart';
@@ -239,27 +241,21 @@ Future<void> showUpdateDialog(BuildContext context, OtaUpdateInfo info) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
-      title: Text(
-        AppLocalizations.of(ctx).updateAvailable,
-        style: const TextStyle(color: Colors.white),
-      ),
+      title: Text(AppLocalizations.of(ctx).updateAvailable),
       content: Text(
         AppLocalizations.of(ctx).updateAvailableBody(info.version),
-        style: const TextStyle(color: Colors.white70),
+        style: GraphiteType.body(color: GraphiteColors.secondary),
       ),
       actions: [
-        TextButton(
+        GraphitePillButton.compact(
+          label: AppLocalizations.of(ctx).later,
+          variant: GraphitePillVariant.ghost,
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: Text(
-            AppLocalizations.of(ctx).later,
-            style: const TextStyle(color: Colors.grey),
-          ),
         ),
-        FilledButton(
+        GraphitePillButton.compact(
+          label: AppLocalizations.of(ctx).update,
+          variant: GraphitePillVariant.primary,
           onPressed: () => Navigator.of(ctx).pop(true),
-          style: FilledButton.styleFrom(backgroundColor: Colors.blue),
-          child: Text(AppLocalizations.of(ctx).update),
         ),
       ],
     ),
@@ -364,28 +360,20 @@ class _DownloadProgressDialogState extends State<_DownloadProgressDialog> {
       _status = AppLocalizations.of(context).downloading('0');
     }
     return AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
-      title: Text(
-        AppLocalizations.of(context).updatingNek0,
-        style: const TextStyle(color: Colors.white),
-      ),
+      title: Text(AppLocalizations.of(context).updatingNek0),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             _status,
-            style: const TextStyle(color: Colors.white70, fontSize: 13),
+            style: GraphiteType.body(color: GraphiteColors.secondary),
           ),
           const SizedBox(height: 12),
           if (!_done)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: _progress > 0 ? _progress / 100 : null,
-                backgroundColor: Colors.grey[800],
-                color: Colors.blue,
-                minHeight: 6,
-              ),
+            GraphiteProgressLine(
+              value: _progress > 0 ? _progress / 100 : null,
+              accent: true,
+              height: 4,
             ),
         ],
       ),

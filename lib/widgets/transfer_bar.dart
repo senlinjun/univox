@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
 import '../services/ft_service.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 /// Bottom transfer progress strip for the file manager screen: one compact
 /// row while transferring (tap for details), finished history accessible via
 /// the same sheet. Hidden entirely when there is nothing to show.
 class TransferBar extends StatelessWidget {
-  /// Clears finished rows from the service (dismiss button).
   final VoidCallback onClearFinished;
 
   const TransferBar({super.key, required this.onClearFinished});
@@ -19,27 +20,25 @@ class TransferBar extends StatelessWidget {
       builder: (context, _) {
         final jobs = FtTransferService.instance.jobs;
         if (jobs.isEmpty) {
-          // Nothing to show, but keep the bottom inset reserved (transparent)
-          // so list content does not slide under the gesture-nav area — the
-          // screen's SafeArea no longer pads the bottom.
-          return SafeArea(top: false, child: const SizedBox.shrink());
+          return const SafeArea(top: false, child: SizedBox.shrink());
         }
         final active = jobs.where((j) => j.isActive).toList();
-        final headline = active.isNotEmpty
-            ? active.last
-            : jobs.last; // most recently updated row
+        final headline = active.isNotEmpty ? active.last : jobs.last;
 
         final al = AppLocalizations.of(context);
         return Material(
           type: MaterialType.transparency,
-          // The bar extends into the gesture-nav inset (the screen's SafeArea
-          // no longer pads the bottom); the content stays above the inset.
-          child: ColoredBox(
-            color: const Color(0xFF1A1A2E),
+          child: Container(
+            decoration: const BoxDecoration(
+              color: GraphiteColors.module,
+              border: Border(
+                top: BorderSide(color: GraphiteColors.hairline, width: 1),
+              ),
+            ),
             child: SafeArea(
               top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(12, 6, 8, 10),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -53,7 +52,7 @@ class TransferBar extends StatelessWidget {
                                 ? Icons.upload_outlined
                                 : Icons.download_outlined,
                             size: 16,
-                            color: Colors.blueAccent,
+                            color: GraphiteColors.secondary,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -61,17 +60,16 @@ class TransferBar extends StatelessWidget {
                               headline.displayName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
+                              style: GraphiteType.rowLabel(
+                                color: GraphiteColors.ink,
+                                fontSize: 13.5,
                               ),
                             ),
                           ),
                           Text(
                             '${(headline.progress * 100).toStringAsFixed(0)}%',
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 11,
+                            style: GraphiteType.monoIndex(
+                              color: GraphiteColors.ink,
                             ),
                           ),
                           if (active.length > 1)
@@ -79,9 +77,8 @@ class TransferBar extends StatelessWidget {
                               padding: const EdgeInsets.only(left: 6),
                               child: Text(
                                 '+${active.length - 1}',
-                                style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 11,
+                                style: GraphiteType.monoIndex(
+                                  color: GraphiteColors.secondary,
                                 ),
                               ),
                             ),
@@ -89,27 +86,22 @@ class TransferBar extends StatelessWidget {
                           const Icon(
                             Icons.keyboard_arrow_up,
                             size: 16,
-                            color: Colors.grey,
+                            color: GraphiteColors.secondary,
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(3),
-                            child: LinearProgressIndicator(
-                              value: headline.state == TransferState.active
-                                  ? (headline.progress > 0
-                                        ? headline.progress
-                                        : null)
-                                  : 1,
-                              minHeight: 5,
-                              color: Colors.blue,
-                              backgroundColor: const Color(0xFF2A2A4A),
-                            ),
+                          child: GraphiteProgressLine(
+                            value: headline.state == TransferState.active
+                                ? (headline.progress > 0
+                                      ? headline.progress
+                                      : null)
+                                : 1,
+                            accent: headline.state == TransferState.active,
                           ),
                         ),
                         if (headline.isActive)
@@ -124,31 +116,22 @@ class TransferBar extends StatelessWidget {
                             icon: const Icon(
                               Icons.close,
                               size: 16,
-                              color: Colors.redAccent,
+                              color: GraphiteColors.secondary,
                             ),
                             onPressed: () => FtTransferService.instance.cancel(
                               headline.taskId,
                             ),
                           )
                         else ...[
-                          const Spacer(),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              minimumSize: Size.zero,
-                              foregroundColor: Colors.grey,
-                            ),
+                          const SizedBox(width: 8),
+                          GraphitePillButton.compact(
                             onPressed: () {
                               FtTransferService.instance.clearFinished();
                               onClearFinished();
                             },
-                            icon: const Icon(Icons.clear_all, size: 14),
-                            label: Text(
-                              al.fmClearHistory,
-                              style: const TextStyle(fontSize: 11),
-                            ),
+                            icon: Icons.clear_all,
+                            label: al.fmClearHistory,
+                            variant: GraphitePillVariant.ghost,
                           ),
                         ],
                       ],
@@ -170,9 +153,12 @@ class TransferBar extends StatelessWidget {
   ) {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) => SafeArea(
         child: ListenableBuilder(
@@ -184,31 +170,36 @@ class TransferBar extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const GraphiteSheetHandle(),
                   Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                      al.fmTransfersTitle,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        al.fmTransfersTitle,
+                        style: GraphiteType.moduleHead(),
                       ),
                     ),
                   ),
-                  const Divider(height: 1, color: Color(0xFF2A2A4A)),
+                  const GraphiteHairline(),
                   if (current.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(20),
                       child: Text(
                         al.fmEmpty,
-                        style: const TextStyle(color: Colors.grey),
+                        style: GraphiteType.body(
+                          color: GraphiteColors.secondary,
+                        ),
                       ),
                     )
                   else
                     Flexible(
-                      child: ListView.builder(
+                      child: ListView.separated(
                         shrinkWrap: true,
                         itemCount: current.length,
+                        separatorBuilder: (_, __) => const GraphiteHairline(
+                          margin: EdgeInsets.symmetric(horizontal: 20),
+                        ),
                         itemBuilder: (context, index) {
                           final job = current[index];
                           return ListTile(
@@ -218,26 +209,25 @@ class TransferBar extends StatelessWidget {
                                   ? Icons.upload_outlined
                                   : Icons.download_outlined,
                               size: 18,
-                              color: Colors.blueAccent,
+                              color: GraphiteColors.secondary,
                             ),
                             title: Text(
                               job.displayName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
+                              style: GraphiteType.rowLabel(
+                                color: GraphiteColors.ink,
+                                fontSize: 14,
                               ),
                             ),
-                            subtitle: LinearProgressIndicator(
-                              value: job.isActive
-                                  ? (job.progress > 0 ? job.progress : null)
-                                  : 1,
-                              minHeight: 3,
-                              color: job.state == TransferState.error
-                                  ? Colors.redAccent
-                                  : Colors.blue,
-                              backgroundColor: const Color(0xFF2A2A4A),
+                            subtitle: Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: GraphiteProgressLine(
+                                value: job.isActive
+                                    ? (job.progress > 0 ? job.progress : null)
+                                    : 1,
+                                accent: job.isActive,
+                              ),
                             ),
                             trailing: job.isActive
                                 ? IconButton(
@@ -245,18 +235,18 @@ class TransferBar extends StatelessWidget {
                                     icon: const Icon(
                                       Icons.close,
                                       size: 16,
-                                      color: Colors.redAccent,
+                                      color: GraphiteColors.secondary,
                                     ),
                                     onPressed: () => FtTransferService.instance
                                         .cancel(job.taskId),
                                   )
                                 : Text(
                                     _stateLabel(job, al),
-                                    style: TextStyle(
-                                      fontSize: 11,
+                                    style: GraphiteType.meta(
                                       color: job.state == TransferState.done
-                                          ? Colors.green
-                                          : Colors.redAccent,
+                                          ? GraphiteColors.ink
+                                          : GraphiteColors.secondary,
+                                      fontSize: 12,
                                     ),
                                   ),
                           );

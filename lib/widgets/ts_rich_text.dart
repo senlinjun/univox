@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../theme/graphite_query_tokens.dart';
 import '../utils/ts_bbcode.dart';
 
 /// Rich chat text: renders TeamSpeak BBCode ([url], [b], [i], [u], [s],
@@ -28,6 +29,9 @@ class TsRichText extends StatefulWidget {
   final TextStyle? baseStyle;
   final TextAlign textAlign;
 
+  /// Optional override color for untagged links (defaults to [GraphiteColors.ink]).
+  final Color? linkColor;
+
   /// Test seam — intercepts the platform launch when set.
   @visibleForTesting
   static Future<bool> Function(Uri uri)? launchOverride;
@@ -39,6 +43,7 @@ class TsRichText extends StatefulWidget {
     this.prefixStyle,
     this.baseStyle,
     this.textAlign = TextAlign.start,
+    this.linkColor,
   });
 
   @override
@@ -51,6 +56,7 @@ class _TsRichTextState extends State<TsRichText> {
   String? _cachePrefix;
   TextStyle? _cachePrefixStyle;
   TextStyle? _cacheBaseStyle;
+  Color? _cacheLinkColor;
   final List<TapGestureRecognizer> _recognizers = [];
 
   @override
@@ -69,24 +75,27 @@ class _TsRichTextState extends State<TsRichText> {
   @override
   Widget build(BuildContext context) {
     final base = widget.baseStyle ?? DefaultTextStyle.of(context).style;
+    final linkColor = widget.linkColor ?? GraphiteColors.ink;
     // TextStyle implements ==, so parent rebuilds that recreate identical
     // styles reuse the cached span (and its live recognizers) unchanged.
     if (_span == null ||
         _cacheText != widget.text ||
         _cachePrefix != widget.prefix ||
         _cachePrefixStyle != widget.prefixStyle ||
-        _cacheBaseStyle != base) {
+        _cacheBaseStyle != base ||
+        _cacheLinkColor != linkColor) {
       _disposeRecognizers();
-      _span = _buildSpan(base);
+      _span = _buildSpan(base, linkColor);
       _cacheText = widget.text;
       _cachePrefix = widget.prefix;
       _cachePrefixStyle = widget.prefixStyle;
       _cacheBaseStyle = base;
+      _cacheLinkColor = linkColor;
     }
     return Text.rich(_span!, textAlign: widget.textAlign);
   }
 
-  TextSpan _buildSpan(TextStyle base) {
+  TextSpan _buildSpan(TextStyle base, Color linkColor) {
     final spans = <InlineSpan>[];
     if (widget.prefix != null) {
       spans.add(
@@ -112,7 +121,7 @@ class _TsRichTextState extends State<TsRichText> {
         fontSize: segment.size,
       );
       if (segment.url != null) {
-        style = style.copyWith(color: segment.color ?? Colors.lightBlueAccent);
+        style = style.copyWith(color: segment.color ?? linkColor);
         final recognizer = TapGestureRecognizer()
           ..onTap = () => _open(segment.url!);
         _recognizers.add(recognizer);

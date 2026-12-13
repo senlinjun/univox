@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 /// One step of the spotlight guide: highlights the widget bound to
 /// [targetKey] with a cutout in the scrim and shows a tooltip bubble.
@@ -80,9 +82,6 @@ class _SpotlightTourState extends State<_SpotlightTour>
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
-  /// Re-measure the target on every frame so the cutout follows it even while
-  /// the underlying screen is still animating in (route transitions, layout
-  /// shifts, rotation). No-op when nothing moved.
   void _scheduleMeasure() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -119,8 +118,6 @@ class _SpotlightTourState extends State<_SpotlightTour>
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return GestureDetector(
-      // Consume taps anywhere except the bubble buttons, so the covered
-      // screen cannot be reached while the tour is up.
       behavior: HitTestBehavior.opaque,
       onTap: () {},
       child: AnimatedBuilder(
@@ -145,14 +142,12 @@ class _SpotlightTourState extends State<_SpotlightTour>
   }
 
   Widget _buildBubble(Size size, Rect cutout) {
-    final bubbleWidth = size.width < 272.0 ? size.width - 32.0 : 240.0;
+    final bubbleWidth = size.width < 272.0 ? size.width - 32.0 : 264.0;
     final left = (cutout.center.dx - bubbleWidth / 2).clamp(
       16.0,
       size.width - bubbleWidth - 16.0,
     );
     final above = cutout.top > 190;
-    // Caret (arrow) pointing at the highlighted widget, horizontally aligned
-    // with the hole so a small target next to others is unambiguous.
     final caretX = (cutout.center.dx - left - 7.0).clamp(
       18.0,
       bubbleWidth - 18.0,
@@ -167,81 +162,61 @@ class _SpotlightTourState extends State<_SpotlightTour>
         child: CustomPaint(
           size: const Size(14, 7),
           painter: _CaretPainter(
-            color: const Color(0xFF1A1A2E),
-            // Bubble above the hole → arrow at the bubble's bottom edge,
-            // pointing down toward the hole.
+            color: GraphiteColors.module,
             pointingUp: !above,
           ),
         ),
       ),
     );
+    final indexLabel =
+        '${(_index + 1).toString().padLeft(2, '0')}/'
+        '${widget.steps.length.toString().padLeft(2, '0')}';
+
     final body = Container(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1A2E),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF2A2A4A)),
-        boxShadow: const [
-          BoxShadow(
-            color: Colors.black54,
-            blurRadius: 12,
-            offset: Offset(0, 4),
-          ),
-        ],
+        color: GraphiteColors.module,
+        borderRadius: BorderRadius.circular(GraphiteRadii.module),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            _step.title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 15,
-              fontWeight: FontWeight.bold,
-            ),
+          Row(
+            children: [
+              Text(
+                indexLabel,
+                style: GraphiteType.monoIndex(color: GraphiteColors.secondary),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(_step.title, style: GraphiteType.moduleHead()),
+              ),
+            ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
             _step.description,
-            style: const TextStyle(color: Colors.white70, fontSize: 13),
+            style: GraphiteType.body(
+              color: GraphiteColors.secondary,
+              fontSize: 14,
+            ),
             maxLines: 4,
             overflow: TextOverflow.ellipsis,
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              const Spacer(),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(
-                  AppLocalizations.of(context).skip,
-                  style: const TextStyle(color: Colors.grey),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: _next,
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.blue,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                ),
-                child: Text(
-                  _index == widget.steps.length - 1
-                      ? AppLocalizations.of(context).done
-                      : AppLocalizations.of(context).next,
-                ),
-              ),
-            ],
+          const SizedBox(height: 14),
+          GraphitePillPair.compact(
+            ghostLabel: AppLocalizations.of(context).skip,
+            onGhost: () => Navigator.of(context).pop(),
+            primaryLabel: _index == widget.steps.length - 1
+                ? AppLocalizations.of(context).done
+                : AppLocalizations.of(context).next,
+            onPrimary: _next,
           ),
         ],
       ),
     );
-    // The bubble is intrinsically sized (~title + 4 description lines +
-    // buttons + caret ≈ 220). Clamp its edge facing the screen end so tall
-    // cutouts (e.g. the channel tree) cannot push it off-screen — when
-    // clamped it floats over the lower/upper part of the hole instead.
-    // 48 reserves room for the dots row at the bottom.
+
     final maxOffset = size.height - 220.0 - 48.0;
     return Positioned(
       left: left,
@@ -250,25 +225,32 @@ class _SpotlightTourState extends State<_SpotlightTour>
       bottom: above ? math.min(size.height - cutout.top + 12, maxOffset) : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        // Caret sits on the edge facing the hole.
         children: above ? [body, caret] : [caret, body],
       ),
     );
   }
 
+  /// 7pt dot strip matching `DESIGN.md` Section 6.
   Widget _buildDots() {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: List.generate(widget.steps.length, (i) {
         final active = i == _index;
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          width: active ? 18 : 8,
-          height: 8,
-          decoration: BoxDecoration(
-            color: active ? Colors.blue : Colors.white24,
-            borderRadius: BorderRadius.circular(4),
+        final done = i < _index;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: active
+                  ? GraphiteColors.teal
+                  : (done ? GraphiteColors.text : Colors.transparent),
+              border: !active && !done
+                  ? Border.all(color: GraphiteColors.outline, width: 1)
+                  : null,
+            ),
           ),
         );
       }),
@@ -286,12 +268,14 @@ class _TourPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(
       Offset.zero & size,
-      Paint()..color = Colors.black.withValues(alpha: 0.62 * opacity),
+      Paint()..color = GraphiteColors.canvas.withValues(alpha: 0.78 * opacity),
     );
     final c = cutout;
     if (c == null) return;
-    final rrect = RRect.fromRectAndRadius(c, const Radius.circular(14));
-    // Punch a hole through the scrim (works only inside saveLayer).
+    final rrect = RRect.fromRectAndRadius(
+      c,
+      const Radius.circular(GraphiteRadii.module),
+    );
     canvas.saveLayer(Offset.zero & size, Paint());
     canvas.drawRRect(rrect, Paint()..blendMode = BlendMode.clear);
     canvas.restore();
@@ -299,8 +283,8 @@ class _TourPainter extends CustomPainter {
       rrect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..color = Colors.lightBlueAccent.withValues(alpha: 0.9 * opacity),
+        ..strokeWidth = 1.5
+        ..color = GraphiteColors.teal.withValues(alpha: 0.9 * opacity),
     );
   }
 
@@ -309,7 +293,6 @@ class _TourPainter extends CustomPainter {
       oldDelegate.cutout != cutout || oldDelegate.opacity != opacity;
 }
 
-/// Small triangle that points from the bubble toward the highlighted widget.
 class _CaretPainter extends CustomPainter {
   _CaretPainter({required this.color, required this.pointingUp});
 

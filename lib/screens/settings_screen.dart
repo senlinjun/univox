@@ -14,6 +14,7 @@ import '../models/entry_sound_settings.dart';
 import '../models/notification_settings.dart';
 import '../models/recording_settings.dart';
 import '../models/ts_state.dart';
+import '../models/vad_settings.dart';
 import '../models/window_settings.dart';
 import '../services/audio_service.dart';
 import '../services/background_service.dart';
@@ -23,6 +24,8 @@ import '../services/mic_error.dart';
 import '../services/ota_service.dart';
 import '../services/sfx_pack_service.dart';
 import '../services/ts_ffi.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 import '../widgets/voice_settings_panel.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -136,7 +139,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           width: 110,
           child: Text(
             label,
-            style: const TextStyle(color: Colors.grey, fontSize: 13),
+            style: GraphiteType.meta(color: GraphiteColors.secondary),
           ),
         ),
         Expanded(
@@ -144,7 +147,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             value: current,
             isExpanded: true,
             underline: const SizedBox.shrink(),
-            dropdownColor: const Color(0xFF1A1A2E),
+            dropdownColor: GraphiteColors.module,
+            style: GraphiteType.rowLabel(color: GraphiteColors.ink),
             items: items,
             onChanged: (v) => onChanged(v ?? ''),
           ),
@@ -331,13 +335,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: Text(al.delete),
         content: Text(al.sfxPackDeleteBody(pack.name)),
         actions: [
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.cancel,
+            variant: GraphitePillVariant.ghost,
             onPressed: () => Navigator.pop(context, false),
-            child: Text(al.cancel),
           ),
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.delete,
+            variant: GraphitePillVariant.primary,
             onPressed: () => Navigator.pop(context, true),
-            child: Text(al.delete),
           ),
         ],
       ),
@@ -365,605 +371,157 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (mounted) setState(() => _bgName = null);
   }
 
-  /// Channel sounds as voice packs: the active pack (or the built-in set),
-  /// one row per imported pack, and the zip import button.
-  Widget _buildSfxSection(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    final activeIndex = _sfxPacks.indexWhere((p) => p.id == _activeSfxPack);
-    final active = activeIndex >= 0 ? _sfxPacks[activeIndex] : null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SectionHeader(al.channelSounds),
-        const SizedBox(height: 8),
-        Card(
-          color: const Color(0xFF1A1A2E),
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      active == null ? Icons.graphic_eq : Icons.music_note,
-                      color: active == null ? Colors.grey : Colors.blueAccent,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            active?.name ?? al.sfxPackNone,
-                            style: TextStyle(
-                              color: active == null
-                                  ? Colors.grey
-                                  : Colors.white,
-                              fontSize: 14,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            active == null
-                                ? al.sfxPackNoneDesc
-                                : (active.description.isNotEmpty
-                                      ? active.description
-                                      : al.sfxPackActive),
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 12,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (active != null)
-                      IconButton(
-                        onPressed: _deactivateSfxPack,
-                        tooltip: al.sfxPackDeactivate,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.all(6),
-                        icon: const Icon(Icons.restore, size: 20),
-                        color: Colors.blueAccent,
-                      ),
-                  ],
-                ),
-                for (final pack in _sfxPacks) ...[
-                  const Divider(height: 16, color: Color(0xFF2A2A4A)),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              pack.name,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (pack.description.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                pack.description,
-                                style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 12,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      if (pack.id != _activeSfxPack)
-                        IconButton(
-                          onPressed: () => _activateSfxPack(pack),
-                          tooltip: al.sfxPackActivate,
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.all(6),
-                          icon: const Icon(Icons.play_circle_outline, size: 20),
-                          color: Colors.blueAccent,
-                        )
-                      else
-                        const Icon(Icons.check, color: Colors.blue, size: 20),
-                      IconButton(
-                        onPressed: () => _deleteSfxPack(pack),
-                        tooltip: al.sfxPackDelete,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.all(6),
-                        icon: const Icon(Icons.delete_outline, size: 20),
-                        color: Colors.blueAccent,
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _importSfxPack,
-                    icon: const Icon(Icons.upload_file, size: 18),
-                    label: Text(al.sfxPackImport),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.blueAccent,
-                      side: const BorderSide(color: Color(0xFF2A2A4A)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+  String _vadSummary(AppLocalizations al, TsConnectionState conn) {
+    if (conn.pttMode) return al.pttMode;
+    final modeLabel = switch (conn.vadSettings.mode) {
+      VadMode.auto => al.vadModeAuto,
+      VadMode.gate => al.vadModeGate,
+      VadMode.hybrid => al.vadModeHybrid,
+    };
+    return '$modeLabel · ${conn.vadSettings.activationDb.round()} dB';
+  }
+
+  Widget _buildVoiceModule(
+    BuildContext context,
+    AppLocalizations al,
+    TsConnectionState conn,
+    TsConnectionNotifier notifier,
+  ) {
+    final connected = conn.connected;
+    return GraphiteModule(
+      title: al.voiceSettings,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: _vadSummary(al, conn),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          VoiceSettingsPanel(
+            conn: conn,
+            notifier: notifier,
+            showTitle: false,
+            errorOverride: connected ? null : _testError,
           ),
-        ),
-      ],
-    );
-  }
-
-  /// Entry sound: the entertainment broadcast played automatically when a
-  /// connection is established — global enable + local echo toggles and one
-  /// picked WAV (see EntrySoundService).
-  Widget _buildEntrySoundSection(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    final entry = ref.watch(entrySoundSettingsProvider);
-    final configured = entry.soundName != null && entry.soundName!.isNotEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SectionHeader(al.entrySound),
-        const SizedBox(height: 8),
-        Card(
-          color: const Color(0xFF1A1A2E),
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.campaign,
-                      color: configured ? Colors.blueAccent : Colors.grey,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        configured ? entry.soundName! : al.entrySoundNone,
-                        style: TextStyle(
-                          color: configured ? Colors.white : Colors.grey,
-                          fontSize: 14,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (configured)
-                      IconButton(
-                        onPressed: _previewEntrySound,
-                        tooltip: al.entrySoundPreview,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.all(6),
-                        icon: const Icon(Icons.play_circle_outline, size: 20),
-                        color: Colors.blueAccent,
-                      ),
-                  ],
-                ),
-                const Divider(height: 16, color: Color(0xFF2A2A4A)),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            al.entrySoundEnabled,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            al.entrySoundDesc,
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch(
-                      value: entry.enabled,
-                      activeTrackColor: Colors.blue,
-                      onChanged: (v) => ref
-                          .read(entrySoundSettingsProvider.notifier)
-                          .setEnabled(v),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            al.entrySoundLocalEcho,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            al.entrySoundLocalEchoDesc,
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch(
-                      value: entry.playLocally,
-                      activeTrackColor: Colors.blue,
-                      onChanged: (v) => ref
-                          .read(entrySoundSettingsProvider.notifier)
-                          .setPlayLocally(v),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _pickEntrySound,
-                    icon: const Icon(Icons.library_music, size: 18),
-                    label: Text(al.entrySoundPick),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.blueAccent,
-                      side: const BorderSide(color: Color(0xFF2A2A4A)),
-                    ),
-                  ),
-                ),
-                if (configured) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _clearEntrySound,
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      label: Text(al.entrySoundClear),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.blueAccent,
-                        side: const BorderSide(color: Color(0xFF2A2A4A)),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _pickEntrySound() async {
-    final al = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await EntrySoundService.pickAndStore();
-    if (result.code == EntrySoundService.cancelled) return;
-    if (result.code != 0) {
-      messenger.showSnackBar(SnackBar(content: Text(al.entrySoundInvalid)));
-      return;
-    }
-    await ref
-        .read(entrySoundSettingsProvider.notifier)
-        .setSoundName(result.name);
-  }
-
-  Future<void> _previewEntrySound() async {
-    final al = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final rc = await EntrySoundService.preview();
-    if (rc != 0) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(al.entrySoundPreviewFailed)),
-      );
-    }
-  }
-
-  Future<void> _clearEntrySound() async {
-    await EntrySoundService.clear();
-    await ref.read(entrySoundSettingsProvider.notifier).setSoundName(null);
-  }
-
-  /// User-custom background image: pick / reset + dimming slider. The image
-  /// itself is rendered app-wide by the background layer in main.dart.
-  Widget _buildBackgroundSection(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    final settings = ref.watch(backgroundSettingsProvider);
-    final hasBg = settings.path != null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SectionHeader(al.backgroundSection),
-        const SizedBox(height: 8),
-        Card(
-          color: const Color(0xFF1A1A2E),
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        hasBg ? (_bgName ?? al.sfxDefault) : al.sfxDefault,
-                        style: TextStyle(
-                          color: hasBg ? Colors.blueAccent : Colors.grey,
-                          fontSize: 12,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: hasBg ? _resetBackground : null,
-                      tooltip: al.bgReset,
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.all(6),
-                      icon: const Icon(Icons.restore, size: 20),
-                      color: Colors.blueAccent,
-                    ),
-                    const SizedBox(width: 4),
-                    OutlinedButton(
-                      onPressed: _pickBackground,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.blueAccent,
-                        side: const BorderSide(color: Color(0xFF2A2A4A)),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      child: Text(
-                        al.bgPickImage,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
+          const SizedBox(height: 14),
+          const GraphiteHairline(),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      al.bgDim,
-                      style: const TextStyle(color: Colors.grey, fontSize: 12),
+                      al.micTest,
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                     ),
-                    Expanded(
-                      child: Slider(
-                        value: settings.dim,
-                        min: 0.0,
-                        max: 0.8,
-                        activeColor: Colors.blue,
-                        onChanged: (v) => ref
-                            .read(backgroundSettingsProvider.notifier)
-                            .setDim(v),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Text(
-                      al.bgOpacity,
-                      style: const TextStyle(color: Colors.grey, fontSize: 12),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: settings.opacity,
-                        min: 0.1,
-                        max: 1.0,
-                        activeColor: Colors.blue,
-                        onChanged: (v) => ref
-                            .read(backgroundSettingsProvider.notifier)
-                            .setOpacity(v),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Recording: size of the always-on backtrack buffer. Sessions record
-  /// per-user tracks continuously; this setting only bounds how far back a
-  /// on-demand replay save can reach.
-  /// Which event kinds may surface as system notifications (Android
-  /// notification bar / desktop toasts). Chat-log messages and the poke
-  /// in-app dialog are not affected by these.
-  Widget _buildNotificationsSection(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    final settings = ref.watch(notificationSettingsProvider);
-    final notifier = ref.read(notificationSettingsProvider.notifier);
-    final toggles = [
-      (settings.poke, notifier.setPoke, al.notifyPoke, al.notifyPokeDesc),
-      (
-        settings.pmMessages,
-        notifier.setPmMessages,
-        al.notifyPmMessages,
-        al.notifyPmMessagesDesc,
-      ),
-      (
-        settings.channelMessages,
-        notifier.setChannelMessages,
-        al.notifyChannelMessages,
-        al.notifyChannelMessagesDesc,
-      ),
-      (
-        settings.channelEvents,
-        notifier.setChannelEvents,
-        al.notifyChannelEvents,
-        al.notifyChannelEventsDesc,
-      ),
-      (
-        settings.channelMoves,
-        notifier.setChannelMoves,
-        al.notifyChannelMoves,
-        al.notifyChannelMovesDesc,
-      ),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SectionHeader(al.notificationsSection),
-        const SizedBox(height: 8),
-        Card(
-          color: const Color(0xFF1A1A2E),
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                for (final (index, toggle) in toggles.indexed) ...[
-                  if (index > 0)
-                    const Divider(height: 16, color: Color(0xFF2A2A4A)),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              toggle.$3,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              toggle.$4,
-                              style: const TextStyle(
-                                color: Colors.grey,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Switch(
-                        value: toggle.$1,
-                        activeTrackColor: Colors.blue,
-                        onChanged: (v) => toggle.$2(v),
+                    if (connected) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        al.micInUseWhileConnected,
+                        style: GraphiteType.meta(fontSize: 12),
                       ),
                     ],
-                  ),
-                ],
-              ],
-            ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              GraphitePillButton.compact(
+                onPressed: connected ? null : _toggleMicTest,
+                icon: _micTest ? Icons.stop : Icons.mic_rounded,
+                label: _micTest ? al.stopMicTest : al.startMicTest,
+                variant: _micTest
+                    ? GraphitePillVariant.ghost
+                    : GraphitePillVariant.primary,
+              ),
+            ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _buildRecordingSection(BuildContext context) {
-    final al = AppLocalizations.of(context);
+  Widget _buildRecordingModule(BuildContext context, AppLocalizations al) {
     final recording = ref.watch(recordingSettingsProvider);
+    final dirLabel = _recordingSaveDirLabel(recording.saveDir);
 
-    return Card(
-      color: const Color(0xFF1A1A2E),
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              al.recordingBacktrack,
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Slider(
-                    value: recording.backtrackMinutes.toDouble(),
-                    min: 1,
-                    max: 60,
-                    divisions: 59,
-                    label: '${recording.backtrackMinutes}',
-                    activeColor: Colors.blue,
-                    onChanged: (v) => ref
-                        .read(recordingSettingsProvider.notifier)
-                        .setBacktrackMinutes(v.round()),
-                  ),
+    return GraphiteModule(
+      title: al.recordingTitle,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary:
+          '${al.minutesCount(recording.backtrackMinutes)} · $dirLabel',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            al.recordingBacktrack,
+            style: GraphiteType.meta(color: GraphiteColors.secondary),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  value: recording.backtrackMinutes.toDouble(),
+                  min: 1,
+                  max: 60,
+                  divisions: 59,
+                  label: '${recording.backtrackMinutes}',
+                  onChanged: (v) => ref
+                      .read(recordingSettingsProvider.notifier)
+                      .setBacktrackMinutes(v.round()),
                 ),
-                Text(
-                  al.minutesCount(recording.backtrackMinutes),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+              ),
+              Text(
+                al.minutesCount(recording.backtrackMinutes),
+                style: GraphiteType.meta(
+                  color: GraphiteColors.ink,
+                  tabularDigits: true,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const GraphiteHairline(),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      al.recordingSaveDir,
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(dirLabel, style: GraphiteType.meta(fontSize: 12)),
+                  ],
+                ),
+              ),
+              GraphitePillButton.compact(
+                label: al.recordingSaveDirPick,
+                variant: GraphitePillVariant.ghost,
+                onPressed: _pickRecordingSaveDir,
+              ),
+              if (recording.saveDir.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                GraphitePillButton.compact(
+                  label: al.recordingSaveDirReset,
+                  variant: GraphitePillVariant.ghost,
+                  onPressed: () => ref
+                      .read(recordingSettingsProvider.notifier)
+                      .setSaveDir(''),
                 ),
               ],
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        al.recordingSaveDir,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _recordingSaveDirLabel(recording.saveDir),
-                        style: const TextStyle(
-                          color: Colors.grey,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: _pickRecordingSaveDir,
-                  child: Text(al.recordingSaveDirPick),
-                ),
-                if (recording.saveDir.isNotEmpty)
-                  TextButton(
-                    onPressed: () => ref
-                        .read(recordingSettingsProvider.notifier)
-                        .setSaveDir(''),
-                    child: Text(al.recordingSaveDirReset),
-                  ),
-              ],
-            ),
-            Text(
-              al.recordingBacktrackHint,
-              style: const TextStyle(color: Colors.grey, fontSize: 11),
-            ),
-          ],
-        ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            al.recordingBacktrackHint,
+            style: GraphiteType.meta(fontSize: 12),
+          ),
+        ],
       ),
     );
   }
@@ -997,88 +555,637 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await ref.read(recordingSettingsProvider.notifier).setSaveDir(picked);
   }
 
-  /// Everything audio related (voice parameters, mic test, channel sounds)
-  /// folded into one expandable block, collapsed by default so the settings
-  /// page stays scannable.
-  Widget _buildAudioSection(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    final conn = ref.watch(tsConnectionProvider);
-    final notifier = ref.read(tsConnectionProvider.notifier);
-    final connected = conn.connected;
+  Widget _buildSfxModule(BuildContext context, AppLocalizations al) {
+    final activeIndex = _sfxPacks.indexWhere((p) => p.id == _activeSfxPack);
+    final active = activeIndex >= 0 ? _sfxPacks[activeIndex] : null;
 
-    return _CollapsibleSection(
-      title: al.audio,
+    return GraphiteModule(
+      title: al.channelSounds,
+      collapsible: true,
       initiallyExpanded: false,
+      trailingMeta: '${_sfxPacks.length}',
+      collapsedSummary: active?.name ?? al.sfxPackNone,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Card(
-            color: const Color(0xFF1A1A2E),
-            margin: EdgeInsets.zero,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: VoiceSettingsPanel(
-                conn: conn,
-                notifier: notifier,
-                showTitle: false,
-                // While connected, the in-call error (conn.micError) is what
-                // matters — don't let a stale test failure mask it.
-                errorOverride: connected ? null : _testError,
+          Row(
+            children: [
+              Icon(
+                active == null ? Icons.graphic_eq : Icons.music_note,
+                color: active == null
+                    ? GraphiteColors.secondary
+                    : GraphiteColors.ink,
+                size: 20,
               ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          // Mic test capture control (the level shows up on the panel's
-          // meter above via the native pipeline's status)
-          Card(
-            color: const Color(0xFF1A1A2E),
-            margin: EdgeInsets.zero,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        AppLocalizations.of(context).micTest,
-                        style: const TextStyle(
-                          color: Colors.grey,
-                          fontSize: 12,
-                        ),
-                      ),
-                      const Spacer(),
-                      FilledButton.tonalIcon(
-                        onPressed: connected ? null : _toggleMicTest,
-                        icon: Icon(_micTest ? Icons.stop : Icons.mic, size: 18),
-                        label: Text(
-                          _micTest
-                              ? AppLocalizations.of(context).stopMicTest
-                              : AppLocalizations.of(context).startMicTest,
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF2A2A4A),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (connected) ...[
-                    const SizedBox(height: 8),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      AppLocalizations.of(context).micInUseWhileConnected,
-                      style: const TextStyle(color: Colors.grey, fontSize: 11),
+                      active?.name ?? al.sfxPackNone,
+                      style: GraphiteType.rowLabel(
+                        color: active == null
+                            ? GraphiteColors.secondary
+                            : GraphiteColors.ink,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      active == null
+                          ? al.sfxPackNoneDesc
+                          : (active.description.isNotEmpty
+                                ? active.description
+                                : al.sfxPackActive),
+                      style: GraphiteType.meta(fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
+                ),
+              ),
+              if (active != null)
+                IconButton(
+                  icon: const Icon(Icons.restore_rounded, size: 18),
+                  color: GraphiteColors.ink,
+                  tooltip: al.sfxPackDeactivate,
+                  onPressed: _deactivateSfxPack,
+                ),
+            ],
+          ),
+          for (final pack in _sfxPacks) ...[
+            const SizedBox(height: 10),
+            const GraphiteHairline(),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        pack.name,
+                        style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (pack.description.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          pack.description,
+                          style: GraphiteType.meta(fontSize: 12),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (pack.id != _activeSfxPack)
+                  IconButton(
+                    onPressed: () => _activateSfxPack(pack),
+                    tooltip: al.sfxPackActivate,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.all(6),
+                    icon: const Icon(Icons.play_circle_outline, size: 20),
+                    color: GraphiteColors.ink,
+                  )
+                else
+                  const Icon(
+                    Icons.check_rounded,
+                    color: GraphiteColors.ink,
+                    size: 18,
+                  ),
+                IconButton(
+                  onPressed: () => _deleteSfxPack(pack),
+                  tooltip: al.sfxPackDelete,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(6),
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  color: GraphiteColors.secondary,
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: GraphitePillButton.compact(
+              icon: Icons.upload_file_outlined,
+              label: al.sfxPackImport,
+              variant: GraphitePillVariant.ghost,
+              onPressed: _importSfxPack,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEntrySoundModule(BuildContext context, AppLocalizations al) {
+    final entry = ref.watch(entrySoundSettingsProvider);
+    final configured = entry.soundName != null && entry.soundName!.isNotEmpty;
+
+    return GraphiteModule(
+      title: al.entrySound,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: configured ? entry.soundName! : al.entrySoundNone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.campaign_outlined,
+                color: configured
+                    ? GraphiteColors.ink
+                    : GraphiteColors.secondary,
+                size: 20,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  configured ? entry.soundName! : al.entrySoundNone,
+                  style: GraphiteType.rowLabel(
+                    color: configured
+                        ? GraphiteColors.ink
+                        : GraphiteColors.secondary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (configured)
+                IconButton(
+                  icon: const Icon(Icons.play_circle_outline, size: 20),
+                  color: GraphiteColors.ink,
+                  tooltip: al.entrySoundPreview,
+                  onPressed: _previewEntrySound,
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const GraphiteHairline(),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      al.entrySoundEnabled,
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      al.entrySoundDesc,
+                      style: GraphiteType.meta(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: entry.enabled,
+                onChanged: (v) =>
+                    ref.read(entrySoundSettingsProvider.notifier).setEnabled(v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const GraphiteHairline(),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      al.entrySoundLocalEcho,
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      al.entrySoundLocalEchoDesc,
+                      style: GraphiteType.meta(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: entry.playLocally,
+                onChanged: (v) => ref
+                    .read(entrySoundSettingsProvider.notifier)
+                    .setPlayLocally(v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (configured)
+            GraphitePillPair.compact(
+              ghostLabel: al.entrySoundClear,
+              onGhost: _clearEntrySound,
+              primaryLabel: al.entrySoundPick,
+              onPrimary: _pickEntrySound,
+            )
+          else
+            SizedBox(
+              width: double.infinity,
+              child: GraphitePillButton.compact(
+                icon: Icons.library_music_outlined,
+                label: al.entrySoundPick,
+                variant: GraphitePillVariant.ghost,
+                onPressed: _pickEntrySound,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickEntrySound() async {
+    final al = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await EntrySoundService.pickAndStore();
+    if (result.code == EntrySoundService.cancelled) return;
+    if (result.code != 0) {
+      messenger.showSnackBar(SnackBar(content: Text(al.entrySoundInvalid)));
+      return;
+    }
+    await ref
+        .read(entrySoundSettingsProvider.notifier)
+        .setSoundName(result.name);
+  }
+
+  Future<void> _previewEntrySound() async {
+    final al = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final rc = await EntrySoundService.preview();
+    if (rc != 0) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(al.entrySoundPreviewFailed)),
+      );
+    }
+  }
+
+  Future<void> _clearEntrySound() async {
+    await EntrySoundService.clear();
+    await ref.read(entrySoundSettingsProvider.notifier).setSoundName(null);
+  }
+
+  Widget _buildBackgroundModule(BuildContext context, AppLocalizations al) {
+    final settings = ref.watch(backgroundSettingsProvider);
+    final hasBg = settings.path != null;
+
+    return GraphiteModule(
+      title: al.backgroundSection,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: hasBg ? (_bgName ?? al.sfxDefault) : al.sfxDefault,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  hasBg ? (_bgName ?? al.sfxDefault) : al.sfxDefault,
+                  style: GraphiteType.meta(
+                    color: hasBg
+                        ? GraphiteColors.ink
+                        : GraphiteColors.secondary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (hasBg) ...[
+                GraphitePillButton.compact(
+                  label: al.bgReset,
+                  variant: GraphitePillVariant.ghost,
+                  onPressed: _resetBackground,
+                ),
+                const SizedBox(width: 8),
+              ],
+              GraphitePillButton.compact(
+                label: al.bgPickImage,
+                variant: GraphitePillVariant.primary,
+                onPressed: _pickBackground,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const GraphiteHairline(),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                al.bgDim,
+                style: GraphiteType.meta(color: GraphiteColors.secondary),
+              ),
+              Expanded(
+                child: Slider(
+                  value: settings.dim,
+                  min: 0.0,
+                  max: 0.8,
+                  onChanged: (v) =>
+                      ref.read(backgroundSettingsProvider.notifier).setDim(v),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Text(
+                al.bgOpacity,
+                style: GraphiteType.meta(color: GraphiteColors.secondary),
+              ),
+              Expanded(
+                child: Slider(
+                  value: settings.opacity,
+                  min: 0.1,
+                  max: 1.0,
+                  onChanged: (v) => ref
+                      .read(backgroundSettingsProvider.notifier)
+                      .setOpacity(v),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNotificationsModule(BuildContext context, AppLocalizations al) {
+    final settings = ref.watch(notificationSettingsProvider);
+    final notifier = ref.read(notificationSettingsProvider.notifier);
+    final toggles = [
+      (settings.poke, notifier.setPoke, al.notifyPoke, al.notifyPokeDesc),
+      (
+        settings.pmMessages,
+        notifier.setPmMessages,
+        al.notifyPmMessages,
+        al.notifyPmMessagesDesc,
+      ),
+      (
+        settings.channelMessages,
+        notifier.setChannelMessages,
+        al.notifyChannelMessages,
+        al.notifyChannelMessagesDesc,
+      ),
+      (
+        settings.channelEvents,
+        notifier.setChannelEvents,
+        al.notifyChannelEvents,
+        al.notifyChannelEventsDesc,
+      ),
+      (
+        settings.channelMoves,
+        notifier.setChannelMoves,
+        al.notifyChannelMoves,
+        al.notifyChannelMovesDesc,
+      ),
+    ];
+    final activeCount = toggles.where((t) => t.$1).length;
+
+    return GraphiteModule(
+      title: al.notificationsSection,
+      collapsible: true,
+      initiallyExpanded: false,
+      trailingMeta: '$activeCount/${toggles.length}',
+      collapsedSummary: '$activeCount / ${toggles.length}',
+      child: Column(
+        children: [
+          for (final (index, toggle) in toggles.indexed) ...[
+            if (index > 0) ...[
+              const SizedBox(height: 10),
+              const GraphiteHairline(),
+              const SizedBox(height: 10),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        toggle.$3,
+                        style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(toggle.$4, style: GraphiteType.meta(fontSize: 12)),
+                    ],
+                  ),
+                ),
+                Switch(value: toggle.$1, onChanged: (v) => toggle.$2(v)),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLanguageModule(BuildContext context, AppLocalizations al) {
+    return GraphiteModule(
+      title: al.language,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: _languageLabel(context, _languageCode),
+      child: GraphiteChipSelector<String>(
+        selected: _languageCode,
+        options: [
+          for (final code in _languageOptions)
+            GraphiteChipOption(
+              value: code,
+              label: _languageLabel(context, code),
+            ),
+        ],
+        onChanged: (code) {
+          setState(() => _languageCode = code);
+          ref.read(localeProvider.notifier).setLanguage(code);
+        },
+      ),
+    );
+  }
+
+  Widget _buildAudioDevicesModule(BuildContext context, AppLocalizations al) {
+    return GraphiteModule(
+      title: al.audioDevicesSection,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: _outputDevice.isEmpty
+          ? al.audioSystemDefault
+          : _outputDevice,
+      child: Column(
+        children: [
+          _deviceDropdown(
+            al.audioOutputDevice,
+            _outputDevice,
+            _outputDevices,
+            _onOutputDeviceChanged,
+          ),
+          const SizedBox(height: 8),
+          const GraphiteHairline(),
+          const SizedBox(height: 8),
+          _deviceDropdown(
+            al.audioInputDevice,
+            _inputDevice,
+            _inputDevices,
+            _onInputDeviceChanged,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWindowModule(BuildContext context, AppLocalizations al) {
+    final action = ref.watch(windowSettingsProvider).closeAction;
+    return GraphiteModule(
+      title: al.windowSection,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: _closeActionLabel(context, action),
+      child: GraphiteChipSelector<WindowCloseAction>(
+        selected: action,
+        options: [
+          for (final item in WindowCloseAction.values)
+            GraphiteChipOption(
+              value: item,
+              label: _closeActionLabel(context, item),
+            ),
+        ],
+        onChanged: (next) =>
+            ref.read(windowSettingsProvider.notifier).setCloseAction(next),
+      ),
+    );
+  }
+
+  Widget _buildUpdateModule(BuildContext context, AppLocalizations al) {
+    final sourceLabel = _ota.source == OtaSource.auto
+        ? al.updateSourceAuto
+        : _ota.source.label;
+
+    return GraphiteModule(
+      title: al.updateSection,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: sourceLabel,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                al.checkForUpdates,
+                style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+              ),
+              Switch(
+                value: _ota.enabled,
+                onChanged: (v) {
+                  setState(() => _ota.enabled = v);
+                  _ota.setEnabled(v);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const GraphiteHairline(),
+          const SizedBox(height: 12),
+          Text(
+            al.updateSource,
+            style: GraphiteType.meta(color: GraphiteColors.secondary),
+          ),
+          const SizedBox(height: 10),
+          GraphiteChipSelector<OtaSource>(
+            selected: _ota.source,
+            options: [
+              for (final source in OtaSource.values)
+                GraphiteChipOption(
+                  value: source,
+                  label: source == OtaSource.auto
+                      ? al.updateSourceAuto
+                      : source.label,
+                ),
+            ],
+            onChanged: (v) {
+              setState(() => _ota.source = v);
+              _ota.setSource(v);
+            },
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: GraphitePillButton.compact(
+              icon: Icons.system_update_alt_rounded,
+              label: al.checkNow,
+              variant: GraphitePillVariant.primary,
+              onPressed: _otaLoaded ? _checkNow : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAboutModule(BuildContext context, AppLocalizations al) {
+    return GraphiteModule(
+      title: al.about,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                _version.isNotEmpty ? _version : 'NEk0',
+                style: GraphiteType.heroNumeral(fontSize: 44),
+              ),
+              if (_version.isNotEmpty) ...[
+                const SizedBox(width: 10),
+                Text(
+                  'NEk0',
+                  style: GraphiteType.meta(color: GraphiteColors.secondary),
+                ),
+              ],
+            ],
+          ),
+          if (_version.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(al.appVersion(_version), style: GraphiteType.meta()),
+          ],
+          const SizedBox(height: 14),
+          const GraphiteHairline(),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: _openGitHub,
+            borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.code_rounded,
+                    color: GraphiteColors.secondary,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      al.viewOnGitHub,
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.north_east_rounded,
+                    color: GraphiteColors.secondary,
+                    size: 16,
+                  ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          _buildRecordingSection(context),
-          const SizedBox(height: 20),
-          _buildSfxSection(context),
         ],
       ),
     );
@@ -1086,402 +1193,68 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final al = AppLocalizations.of(context);
+    final conn = ref.watch(tsConnectionProvider);
+    final notifier = ref.read(tsConnectionProvider.notifier);
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(AppLocalizations.of(context).settingsTitle),
-        backgroundColor: const Color(0xFF16213E),
-        foregroundColor: Colors.white,
-        elevation: 0,
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // Voice parameters + mic test + channel sounds, folded away by
-            // default (see _buildAudioSection).
-            _buildAudioSection(context),
-            const SizedBox(height: 24),
-            _buildEntrySoundSection(context),
-            const SizedBox(height: 24),
-            _buildBackgroundSection(context),
-            const SizedBox(height: 24),
-            _buildNotificationsSection(context),
-            const SizedBox(height: 24),
-            _SectionHeader(AppLocalizations.of(context).language),
-            const SizedBox(height: 8),
-            Card(
-              color: const Color(0xFF1A1A2E),
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: RadioGroup<String>(
-                  groupValue: _languageCode,
-                  onChanged: (code) {
-                    if (code == null) return;
-                    setState(() => _languageCode = code);
-                    ref.read(localeProvider.notifier).setLanguage(code);
-                  },
-                  child: Column(
-                    children: [
-                      for (final code in _languageOptions)
-                        RadioListTile<String>(
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          activeColor: Colors.blue,
-                          title: Text(
-                            _languageLabel(context, code),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          ),
-                          value: code,
-                        ),
-                    ],
-                  ),
+      body: Column(
+        children: [
+          GraphiteNavBar(title: al.settingsTitle),
+          Expanded(
+            child: SafeArea(
+              top: false,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  GraphiteSpacing.margin,
+                  20,
+                  GraphiteSpacing.margin,
+                  32,
                 ),
-              ),
-            ),
-            // Desktop device picker: choose which output/input device the
-            // Rust audio engine uses ('' = follow the system default).
-            if (!Platform.isAndroid) ...[
-              const SizedBox(height: 24),
-              _SectionHeader(AppLocalizations.of(context).audioDevicesSection),
-              const SizedBox(height: 8),
-              Card(
-                color: const Color(0xFF1A1A2E),
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      _deviceDropdown(
-                        AppLocalizations.of(context).audioOutputDevice,
-                        _outputDevice,
-                        _outputDevices,
-                        _onOutputDeviceChanged,
-                      ),
-                      const SizedBox(height: 8),
-                      _deviceDropdown(
-                        AppLocalizations.of(context).audioInputDevice,
-                        _inputDevice,
-                        _inputDevices,
-                        _onInputDeviceChanged,
-                      ),
-                    ],
+                children: [
+                  GraphiteAccentHeading(
+                    leadingText: 'NEk0 ',
+                    accentText: al.settingsTitle,
+                    subtitle: _version.isNotEmpty
+                        ? al.appVersion(_version)
+                        : null,
+                    fontSize: 30,
+                    accentSize: 34,
                   ),
-                ),
-              ),
-              // Window close behavior: Android has no window close button,
-              // so this only shows on desktop.
-              const SizedBox(height: 24),
-              _SectionHeader(AppLocalizations.of(context).windowSection),
-              const SizedBox(height: 8),
-              Card(
-                color: const Color(0xFF1A1A2E),
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: RadioGroup<WindowCloseAction>(
-                    groupValue: ref.watch(windowSettingsProvider).closeAction,
-                    onChanged: (action) {
-                      if (action == null) return;
-                      ref
-                          .read(windowSettingsProvider.notifier)
-                          .setCloseAction(action);
-                    },
-                    child: Column(
-                      children: [
-                        for (final action in WindowCloseAction.values)
-                          RadioListTile<WindowCloseAction>(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            activeColor: Colors.blue,
-                            title: Text(
-                              _closeActionLabel(context, action),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                            ),
-                            value: action,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            // OTA = APK downloads from the release channel — Android-only.
-            if (OtaService.isSupported) ...[
-              const SizedBox(height: 24),
-              _SectionHeader(AppLocalizations.of(context).updateSection),
-              const SizedBox(height: 8),
-              Card(
-                color: const Color(0xFF1A1A2E),
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            AppLocalizations.of(context).checkForUpdates,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          ),
-                          Switch(
-                            value: _ota.enabled,
-                            activeTrackColor: Colors.blue,
-                            onChanged: (v) {
-                              setState(() => _ota.enabled = v);
-                              _ota.setEnabled(v);
-                            },
-                          ),
-                        ],
-                      ),
-                      const Divider(height: 20, color: Color(0xFF2A2A4A)),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          AppLocalizations.of(context).updateSource,
-                          style: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      RadioGroup<OtaSource>(
-                        groupValue: _ota.source,
-                        onChanged: (v) {
-                          if (v == null) return;
-                          setState(() => _ota.source = v);
-                          _ota.setSource(v);
-                        },
-                        child: Column(
-                          children: [
-                            for (final source in OtaSource.values)
-                              RadioListTile<OtaSource>(
-                                contentPadding: EdgeInsets.zero,
-                                dense: true,
-                                activeColor: Colors.blue,
-                                title: Text(
-                                  source == OtaSource.auto
-                                      ? AppLocalizations.of(
-                                          context,
-                                        ).updateSourceAuto
-                                      : source.label,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                value: source,
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: _otaLoaded ? _checkNow : null,
-                          icon: const Icon(Icons.system_update_alt, size: 18),
-                          label: Text(AppLocalizations.of(context).checkNow),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: Colors.blue,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            // About: app identity + version + project link, all platforms
-            // (the OTA section above is Android-only).
-            const SizedBox(height: 24),
-            _SectionHeader(AppLocalizations.of(context).about),
-            const SizedBox(height: 8),
-            Card(
-              color: const Color(0xFF1A1A2E),
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.asset(
-                            'assets/logo.png',
-                            width: 56,
-                            height: 56,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'NEk0',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              if (_version.isNotEmpty)
-                                Text(
-                                  AppLocalizations.of(
-                                    context,
-                                  ).appVersion(_version),
-                                  style: const TextStyle(
-                                    color: Colors.grey,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 20, color: Color(0xFF2A2A4A)),
-                    InkWell(
-                      onTap: _openGitHub,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.code,
-                              color: Colors.grey,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                AppLocalizations.of(context).viewOnGitHub,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                            const Icon(
-                              Icons.open_in_new,
-                              color: Colors.grey,
-                              size: 16,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  const SizedBox(height: GraphiteSpacing.sectionGap),
+                  Text(al.audio, style: GraphiteType.sectionLabel()),
+                  const SizedBox(height: 10),
+                  _buildVoiceModule(context, al, conn, notifier),
+                  const SizedBox(height: GraphiteSpacing.moduleGap),
+                  _buildRecordingModule(context, al),
+                  const SizedBox(height: GraphiteSpacing.moduleGap),
+                  _buildSfxModule(context, al),
+                  const SizedBox(height: GraphiteSpacing.sectionGap),
+                  _buildEntrySoundModule(context, al),
+                  const SizedBox(height: GraphiteSpacing.moduleGap),
+                  _buildBackgroundModule(context, al),
+                  const SizedBox(height: GraphiteSpacing.moduleGap),
+                  _buildNotificationsModule(context, al),
+                  const SizedBox(height: GraphiteSpacing.moduleGap),
+                  _buildLanguageModule(context, al),
+                  if (!Platform.isAndroid) ...[
+                    const SizedBox(height: GraphiteSpacing.moduleGap),
+                    _buildAudioDevicesModule(context, al),
+                    const SizedBox(height: GraphiteSpacing.moduleGap),
+                    _buildWindowModule(context, al),
                   ],
-                ),
+                  if (OtaService.isSupported) ...[
+                    const SizedBox(height: GraphiteSpacing.moduleGap),
+                    _buildUpdateModule(context, al),
+                  ],
+                  const SizedBox(height: GraphiteSpacing.sectionGap),
+                  _buildAboutModule(context, al),
+                ],
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title);
-
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      title,
-      style: const TextStyle(
-        color: Colors.blueAccent,
-        fontSize: 13,
-        fontWeight: FontWeight.bold,
-        letterSpacing: 0.5,
-      ),
-    );
-  }
-}
-
-/// Expandable settings block with a tappable header row (title + rotating
-/// chevron) and an animated reveal of [child]. Matches the app's dark card
-/// styling.
-class _CollapsibleSection extends StatefulWidget {
-  final String title;
-  final Widget child;
-  final bool initiallyExpanded;
-
-  const _CollapsibleSection({
-    required this.title,
-    required this.child,
-    this.initiallyExpanded = false,
-  });
-
-  @override
-  State<_CollapsibleSection> createState() => _CollapsibleSectionState();
-}
-
-class _CollapsibleSectionState extends State<_CollapsibleSection> {
-  late bool _expanded = widget.initiallyExpanded;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: () => setState(() => _expanded = !_expanded),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Row(
-              children: [
-                Text(
-                  widget.title,
-                  style: const TextStyle(
-                    color: Colors.blueAccent,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const Spacer(),
-                AnimatedRotation(
-                  turns: _expanded ? 0.0 : -0.25,
-                  duration: const Duration(milliseconds: 200),
-                  child: const Icon(
-                    Icons.keyboard_arrow_down,
-                    size: 20,
-                    color: Colors.grey,
-                  ),
-                ),
-              ],
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        AnimatedCrossFade(
-          firstChild: const SizedBox(width: double.infinity),
-          secondChild: SizedBox(width: double.infinity, child: widget.child),
-          crossFadeState: _expanded
-              ? CrossFadeState.showSecond
-              : CrossFadeState.showFirst,
-          duration: const Duration(milliseconds: 200),
-          sizeCurve: Curves.easeInOut,
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

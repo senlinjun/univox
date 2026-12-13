@@ -5,6 +5,8 @@ import '../l10n/generated/app_localizations.dart';
 import '../models/channel.dart';
 import '../models/client.dart';
 import '../models/group.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 import 'client_row.dart';
 
 /// Where a drag hover currently points: "into" the row (become its child,
@@ -458,7 +460,7 @@ class _ChannelTreeState extends State<ChannelTree> {
             right: 0,
             top: _hoverBoundaryY! - 1.5,
             child: IgnorePointer(
-              child: Container(height: 3, color: Colors.blueAccent),
+              child: Container(height: 1.5, color: GraphiteColors.teal),
             ),
           ),
         if (_dragActive)
@@ -498,23 +500,23 @@ class _ChannelTreeState extends State<ChannelTree> {
   /// The floating pill that follows the finger during a drag: an icon plus
   /// the dragged channel's / client's name.
   Widget _dragPill(IconData icon, String label) {
-    return Material(
-      elevation: 6,
-      borderRadius: BorderRadius.circular(14),
-      color: const Color(0xFF16213E).withValues(alpha: 0.95),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: Colors.blue),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-            ),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: GraphiteColors.chip,
+        borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+        border: Border.all(color: GraphiteColors.ink, width: 1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: GraphiteColors.ink),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: GraphiteType.meta(color: GraphiteColors.ink, fontSize: 13),
+          ),
+        ],
       ),
     );
   }
@@ -532,11 +534,8 @@ class _ChannelTreeState extends State<ChannelTree> {
           children: [
             _buildServerTile(),
             Expanded(
-              child: Center(
-                child: Text(
-                  AppLocalizations.of(context).noChannels,
-                  style: const TextStyle(color: Colors.grey, fontSize: 13),
-                ),
+              child: GraphiteEmptyState(
+                title: AppLocalizations.of(context).noChannels,
               ),
             ),
           ],
@@ -561,37 +560,43 @@ class _ChannelTreeState extends State<ChannelTree> {
     final hovered = _hoverZone == _DropZone.into && _hoverRowId == _serverRowId;
     return Material(
       key: _serverRowKey,
-      color: hovered ? Colors.blue.withValues(alpha: 0.25) : Colors.transparent,
+      color: hovered ? GraphiteColors.chip : GraphiteColors.module,
       child: InkWell(
         onTap: canOpenMenu ? widget.onServerMenu : null,
         onLongPress: canOpenMenu ? widget.onServerMenu : null,
         onSecondaryTapUp: canOpenMenu ? (_) => widget.onServerMenu!() : null,
-        child: Padding(
-          padding: const EdgeInsets.only(
-            left: 8,
-            top: 10,
-            bottom: 10,
-            right: 8,
-          ),
-          child: Row(
-            children: [
-              // Aligns the server icon with the channel icons below it.
-              const SizedBox(width: 22),
-              const Icon(Icons.dns, size: 16, color: Colors.blue),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  widget.serverName,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(
+                left: 8,
+                top: 12,
+                bottom: 12,
+                right: 12,
               ),
-            ],
-          ),
+              child: Row(
+                children: [
+                  const SizedBox(width: 22),
+                  const Icon(
+                    Icons.dns_outlined,
+                    size: 16,
+                    color: GraphiteColors.secondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.serverName,
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const GraphiteHairline(
+              margin: EdgeInsets.symmetric(horizontal: 14),
+            ),
+          ],
         ),
       ),
     );
@@ -635,9 +640,9 @@ class _ChannelTreeState extends State<ChannelTree> {
             child: Material(
               key: _rowKeys.putIfAbsent(channel.id, () => GlobalKey()),
               color: _hoverZone == _DropZone.into && _hoverRowId == channel.id
-                  ? Colors.blue.withValues(alpha: 0.25)
+                  ? GraphiteColors.chip
                   : isSelected
-                  ? Colors.blue.withValues(alpha: 0.15)
+                  ? GraphiteColors.chip
                   : Colors.transparent,
               child: InkWell(
                 onTap: () {
@@ -665,144 +670,155 @@ class _ChannelTreeState extends State<ChannelTree> {
                     });
                   }
                 },
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    left: 8.0 + depth * 20.0,
-                    top: 10,
-                    bottom: 10,
-                    right: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      // Expand/collapse arrow for foldable channels
-                      if (canCollapse)
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              if (isExpanded) {
-                                // Remember the collapse against whichever
-                                // default currently applies to the channel.
-                                if (hasClients) {
-                                  _collapsed.add(channel.id);
-                                } else {
-                                  _expanded.remove(channel.id);
-                                }
-                              } else {
-                                if (hasClients) {
-                                  _collapsed.remove(channel.id);
-                                } else {
-                                  _expanded.add(channel.id);
-                                }
-                              }
-                            });
-                          },
-                          child: Icon(
-                            isExpanded
-                                ? Icons.keyboard_arrow_down
-                                : Icons.keyboard_arrow_right,
-                            size: 18,
-                            color: Colors.grey,
-                          ),
-                        )
-                      else
-                        const SizedBox(width: 18),
-                      const SizedBox(width: 4),
-                      // Channel icon
-                      Icon(
-                        hasChildren ? Icons.folder : Icons.tag,
-                        size: 16,
-                        color: isSelected ? Colors.blue : Colors.grey,
+                child: Stack(
+                  children: [
+                    if (isSelected)
+                      Positioned(
+                        left: 0,
+                        top: 8,
+                        bottom: 8,
+                        width: 2,
+                        child: Container(color: GraphiteColors.ink),
                       ),
-                      const SizedBox(width: 6),
-                      // Channel name with a trailing lock badge: closed = needs
-                      // a password, open = already entered in this session.
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                channel.name,
-                                style: TextStyle(
-                                  color: isSelected
-                                      ? Colors.blue
-                                      : Colors.white,
-                                  fontWeight: isSelected
-                                      ? FontWeight.bold
-                                      : FontWeight.normal,
-                                  fontSize: 14,
+                    Padding(
+                      padding: EdgeInsets.only(
+                        left: 8.0 + depth * 20.0,
+                        top: 10,
+                        bottom: 10,
+                        right: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          // Expand/collapse arrow for foldable channels
+                          if (canCollapse)
+                            GestureDetector(
+                              onTap: () {
+                                setState(() {
+                                  if (isExpanded) {
+                                    // Remember the collapse against whichever
+                                    // default currently applies to the channel.
+                                    if (hasClients) {
+                                      _collapsed.add(channel.id);
+                                    } else {
+                                      _expanded.remove(channel.id);
+                                    }
+                                  } else {
+                                    if (hasClients) {
+                                      _collapsed.remove(channel.id);
+                                    } else {
+                                      _expanded.add(channel.id);
+                                    }
+                                  }
+                                });
+                              },
+                              child: Icon(
+                                isExpanded
+                                    ? Icons.keyboard_arrow_down
+                                    : Icons.keyboard_arrow_right,
+                                size: 18,
+                                color: GraphiteColors.secondary,
+                              ),
+                            )
+                          else
+                            const SizedBox(width: 18),
+                          const SizedBox(width: 4),
+                          // Channel icon
+                          Icon(
+                            hasChildren ? Icons.folder_outlined : Icons.tag,
+                            size: 16,
+                            color: isSelected
+                                ? GraphiteColors.ink
+                                : GraphiteColors.secondary,
+                          ),
+                          const SizedBox(width: 6),
+                          // Channel name with a trailing lock badge: closed = needs
+                          // a password, open = already entered in this session.
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    channel.name,
+                                    style: GraphiteType.rowLabel(
+                                      color: isSelected
+                                          ? GraphiteColors.ink
+                                          : GraphiteColors.text,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w500
+                                          : FontWeight.w400,
+                                      fontSize: 15,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                                overflow: TextOverflow.ellipsis,
+                                if (channel.hasPassword) ...[
+                                  const SizedBox(width: 5),
+                                  Icon(
+                                    (widget.sessionPasswordKnown?.call(
+                                              channel.id,
+                                            ) ??
+                                            false)
+                                        ? Icons.lock_open_outlined
+                                        : Icons.lock_outline,
+                                    size: 12,
+                                    color:
+                                        (widget.sessionPasswordKnown?.call(
+                                              channel.id,
+                                            ) ??
+                                            false)
+                                        ? GraphiteColors.ink
+                                        : GraphiteColors.secondary,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          // Permission indicators
+                          if (hintsKnown &&
+                              !channel.canJoin &&
+                              !isSelected) ...[
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message: al.channelsNoJoinPermission,
+                              child: const Icon(
+                                Icons.block,
+                                size: 13,
+                                color: GraphiteColors.secondary,
                               ),
                             ),
-                            if (channel.hasPassword) ...[
-                              const SizedBox(width: 4),
-                              Icon(
-                                (widget.sessionPasswordKnown?.call(
-                                          channel.id,
-                                        ) ??
-                                        false)
-                                    ? Icons.lock_open
-                                    : Icons.lock,
-                                size: 12,
-                                color: Colors.grey.withValues(alpha: 0.8),
-                              ),
-                            ],
                           ],
-                        ),
-                      ),
-                      // Permission indicators: cannot join at all (only shown once the
-                      // server has actually denied it), or our talk power is too
-                      // low to speak in the channel.
-                      if (hintsKnown && !channel.canJoin && !isSelected) ...[
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: al.channelsNoJoinPermission,
-                          child: Icon(
-                            Icons.block,
-                            size: 13,
-                            color: Colors.redAccent,
-                          ),
-                        ),
-                      ],
-                      if (channel.neededTalkPower > widget.ownTalkPower &&
-                          !isSelected) ...[
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: al.channelTalkPowerNeeded(
-                            channel.neededTalkPower,
-                          ),
-                          child: Icon(
-                            Icons.mic_off,
-                            size: 12,
-                            color: Colors.amber,
-                          ),
-                        ),
-                      ],
-                      // Client count badge — redundant while the members are
-                      // visible, so only shown on a folded channel.
-                      if (channel.clientCount > 0 &&
-                          !(isExpanded && hasClients)) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${channel.clientCount}',
-                            style: TextStyle(
-                              color: isSelected ? Colors.blue : Colors.grey,
-                              fontSize: 11,
+                          if (channel.neededTalkPower > widget.ownTalkPower &&
+                              !isSelected) ...[
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message: al.channelTalkPowerNeeded(
+                                channel.neededTalkPower,
+                              ),
+                              child: const Icon(
+                                Icons.mic_off_outlined,
+                                size: 12,
+                                color: GraphiteColors.secondary,
+                              ),
                             ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                          ],
+                          // Client count badge — redundant while the members are
+                          // visible, so only shown on a folded channel.
+                          if (channel.clientCount > 0 &&
+                              !(isExpanded && hasClients)) ...[
+                            const SizedBox(width: 6),
+                            Text(
+                              '${channel.clientCount}',
+                              style: GraphiteType.monoIndex(
+                                color: isSelected
+                                    ? GraphiteColors.ink
+                                    : GraphiteColors.tertiary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

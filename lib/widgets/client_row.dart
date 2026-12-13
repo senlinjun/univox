@@ -8,6 +8,7 @@ import '../models/client.dart';
 import '../models/group.dart';
 import '../models/privilege.dart';
 import '../services/avatar_cache.dart';
+import '../theme/graphite_query_tokens.dart';
 
 /// A single client row: status icon (+ talking dot), nickname and the
 /// identity/status badges. Rendered nested under its channel inside the
@@ -48,8 +49,8 @@ class ClientRow extends ConsumerWidget {
       dense: true,
       contentPadding: EdgeInsets.only(left: indent, right: 16),
       leading: SizedBox(
-        width: 22,
-        height: 22,
+        width: 24,
+        height: 24,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
@@ -59,33 +60,57 @@ class ClientRow extends ConsumerWidget {
                 opacity: client.away || client.inputMuted || client.outputMuted
                     ? 0.4
                     : 1.0,
-                child: ClipOval(
-                  child: Image.file(
-                    File(avatarPath),
-                    width: 20,
-                    height: 20,
-                    fit: BoxFit.cover,
-                    filterQuality: FilterQuality.low,
-                    gaplessPlayback: true,
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: client.isTalking
+                        ? Border.all(color: GraphiteColors.teal, width: 1.5)
+                        : null,
+                  ),
+                  child: ClipOval(
+                    child: Image.file(
+                      File(avatarPath),
+                      width: 20,
+                      height: 20,
+                      fit: BoxFit.cover,
+                      filterQuality: FilterQuality.low,
+                      gaplessPlayback: true,
+                    ),
                   ),
                 ),
               )
             else
-              Icon(_clientIcon(client), size: 18, color: _clientColor(client)),
+              Center(
+                child: Icon(
+                  _clientIcon(client),
+                  size: 17,
+                  color: _clientColor(client),
+                ),
+              ),
             if (client.isTalking)
-              const Positioned(
-                right: 0,
-                bottom: 0,
-                child: Icon(Icons.circle, size: 8, color: Colors.blue),
+              Positioned(
+                right: 1,
+                bottom: 1,
+                child: Container(
+                  width: 5,
+                  height: 5,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: GraphiteColors.teal,
+                  ),
+                ),
               ),
           ],
         ),
       ),
       title: Text(
         client.nickname,
-        style: TextStyle(
-          color: client.away ? Colors.grey : Colors.white,
-          fontSize: 13,
+        style: GraphiteType.rowLabel(
+          color: client.away ? GraphiteColors.tertiary : GraphiteColors.ink,
+          fontWeight: client.isTalking ? FontWeight.w500 : FontWeight.w400,
+          fontSize: 14.5,
         ),
       ),
       trailing: _buildStatusIcons(context, client, al),
@@ -93,13 +118,7 @@ class ClientRow extends ConsumerWidget {
     );
   }
 
-  /// Right-side status badges. Identity-critical icons:
-  /// - server query / server query admin (client_type based),
-  /// - privileged server group (by name heuristic; the group's sort_id picks
-  ///   the client's most privileged group),
-  /// - channel commander / priority speaker / recording,
-  /// - talk power: ONLY in channels that restrict talking (the server's
-  ///   `client_is_talker` is meaningless in unrestricted channels).
+  /// Right-side status badges (monochrome Ink / Secondary, no colored hues).
   Widget _buildStatusIcons(
     BuildContext context,
     TsClient client,
@@ -112,60 +131,62 @@ class ClientRow extends ConsumerWidget {
           message: tooltip,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Icon(icon, size: 12, color: color),
+            child: Icon(icon, size: 13, color: color),
           ),
         ),
       );
     }
 
     if (client.isQueryAdmin) {
-      add(Icons.admin_panel_settings, Colors.redAccent, al.serverQueryAdmin);
+      add(
+        Icons.admin_panel_settings_outlined,
+        GraphiteColors.ink,
+        al.serverQueryAdmin,
+      );
     } else if (client.isQuery) {
-      add(Icons.terminal, Colors.grey, al.serverQuery);
+      add(Icons.terminal, GraphiteColors.secondary, al.serverQuery);
     }
 
-    // Privileged server group → shield. Only shown when the group list is
-    // known and the client is a member of a privileged group; the group's
-    // name decides the tier (sort_id is usually 0 on real servers).
     final privilegedGroup = _primaryServerGroup(client);
     if (privilegedGroup != null) {
       final tier = privilegeTierOf([privilegedGroup.name]);
       if (tier != PrivilegeTier.none) {
         add(
           tier == PrivilegeTier.admin
-              ? Icons.admin_panel_settings
-              : Icons.security,
-          Colors.redAccent,
+              ? Icons.admin_panel_settings_outlined
+              : Icons.security_outlined,
+          GraphiteColors.ink,
           al.serverGroups(privilegedGroup.name),
         );
       }
     }
 
     if (client.isChannelCommander) {
-      add(Icons.military_tech, Colors.green, al.channelCommander);
+      add(
+        Icons.military_tech_outlined,
+        GraphiteColors.ink,
+        al.channelCommander,
+      );
     }
     if (client.isPrioritySpeaker) {
-      add(Icons.keyboard_voice, Colors.green, al.prioritySpeaker);
+      add(
+        Icons.keyboard_voice_outlined,
+        GraphiteColors.ink,
+        al.prioritySpeaker,
+      );
     }
     if (client.isRecording) {
-      add(Icons.fiber_manual_record, Colors.redAccent, al.recording);
+      add(Icons.fiber_manual_record_rounded, GraphiteColors.ink, al.recording);
     }
 
-    // Talk power only matters when the channel restricts talking, and only
-    // the DENIED state is an exception worth showing (default: everyone has
-    // talk power in an unrestricted channel → no icon).
     if (channelNeededTalkPower > 0 && !client.talkPowerGranted) {
-      add(Icons.mic_off, Colors.amber, al.talkPowerDenied);
+      add(Icons.mic_off_outlined, GraphiteColors.secondary, al.talkPowerDenied);
     }
 
     if (icons.isEmpty) return const SizedBox.shrink();
     return Row(mainAxisSize: MainAxisSize.min, children: icons);
   }
 
-  /// The client's most privileged server group — by NAME TIER (sort_id is
-  /// usually 0 on real servers, so it is intentionally not used as the
-  /// identity source). Null when the group list is unknown or the client
-  /// holds no privileged group.
   TsServerGroup? _primaryServerGroup(TsClient client) {
     if (serverGroups.isEmpty || client.serverGroupIds.isEmpty) return null;
     TsServerGroup? best;
@@ -182,17 +203,18 @@ class ClientRow extends ConsumerWidget {
   }
 
   IconData _clientIcon(TsClient client) {
-    // Away wins over mute icons: an away client shows the clock, not a
-    // muted-mic/headset icon (away implies the mic is off anyway).
-    if (client.away) return Icons.access_time;
-    if (client.outputMuted) return Icons.headset_off;
-    if (client.inputMuted) return Icons.mic_off;
-    return Icons.person;
+    if (client.away) return Icons.access_time_rounded;
+    if (client.outputMuted) return Icons.headset_off_outlined;
+    if (client.inputMuted) return Icons.mic_off_outlined;
+    return Icons.person_outline_rounded;
   }
 
   Color _clientColor(TsClient client) {
-    if (client.away) return Colors.grey;
-    if (client.inputMuted || client.outputMuted) return Colors.orange;
-    return Colors.green;
+    if (client.away) return GraphiteColors.tertiary;
+    if (client.inputMuted || client.outputMuted) {
+      return GraphiteColors.secondary;
+    }
+    if (client.isTalking) return GraphiteColors.teal;
+    return GraphiteColors.text;
   }
 }

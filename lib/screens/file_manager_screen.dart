@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../services/foreground_service.dart';
 import '../services/ft_service.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 import '../widgets/transfer_bar.dart';
 
 /// Browse / upload / download a channel's TeamSpeak file storage.
@@ -313,28 +315,23 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: Text(
-          al.fmDelete,
-          style: const TextStyle(color: Colors.white, fontSize: 18),
-        ),
+        title: Text(al.fmDelete),
         content: Text(
           entry.isFile
               ? al.fmConfirmDeleteFile(entry.name)
               : al.fmConfirmDeleteFolder(entry.name),
-          style: const TextStyle(color: Colors.white70),
+          style: GraphiteType.body(color: GraphiteColors.secondary),
         ),
         actions: [
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.cancel,
+            variant: GraphitePillVariant.ghost,
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(al.cancel, style: const TextStyle(color: Colors.grey)),
           ),
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.delete,
+            variant: GraphitePillVariant.primary,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(
-              al.delete,
-              style: const TextStyle(color: Colors.redAccent),
-            ),
           ),
         ],
       ),
@@ -374,24 +371,28 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
     final al = AppLocalizations.of(context);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const GraphiteSheetHandle(),
             if (entry.isFile)
               ListTile(
                 leading: const Icon(
-                  Icons.download,
-                  size: 22,
-                  color: Colors.blueAccent,
+                  Icons.download_rounded,
+                  size: 20,
+                  color: GraphiteColors.ink,
                 ),
                 title: Text(
                   al.fmDownload,
-                  style: const TextStyle(color: Colors.white),
+                  style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                 ),
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -400,19 +401,20 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
               ),
             ListTile(
               leading: const Icon(
-                Icons.delete_forever,
-                size: 22,
-                color: Colors.redAccent,
+                Icons.delete_forever_outlined,
+                size: 20,
+                color: GraphiteColors.secondary,
               ),
               title: Text(
                 al.fmDelete,
-                style: const TextStyle(color: Colors.white),
+                style: GraphiteType.rowLabel(color: GraphiteColors.ink),
               ),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _deleteEntry(entry);
               },
             ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -543,7 +545,7 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
   }
 
   IconData _iconFor(FtEntry e) {
-    if (!e.isFile) return Icons.folder;
+    if (!e.isFile) return Icons.folder_rounded;
     final n = e.name.toLowerCase();
     if (n.endsWith('.png') ||
         n.endsWith('.jpg') ||
@@ -580,275 +582,295 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
     final connected = widget.connected;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.channelName,
-              style: const TextStyle(fontSize: 15, color: Colors.white),
-            ),
-            Text(
-              _searchMode ? al.fmSearch : '/${_pathSegments.join('/')}',
-              style: const TextStyle(fontSize: 11, color: Colors.grey),
-            ),
-          ],
-        ),
-        backgroundColor: const Color(0xFF16213E),
-        foregroundColor: Colors.white,
-        elevation: 0,
-      ),
       // bottom: false — TransferBar extends into the gesture-nav inset
       // itself and keeps the inset reserved even when hidden.
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            _buildToolbar(connected),
-            if (_searchMode) _buildSearchField(),
-            Expanded(child: _buildBody(al, connected)),
-            TransferBar(onClearFinished: () {}),
-          ],
-        ),
+      body: Column(
+        children: [
+          GraphiteNavBar(title: widget.channelName),
+          Expanded(
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      GraphiteSpacing.margin,
+                      14,
+                      GraphiteSpacing.margin,
+                      10,
+                    ),
+                    child: GraphiteAccentHeading(
+                      leadingText: '${al.menuFileManager} ',
+                      accentText: _searchMode
+                          ? al.fmSearch
+                          : '/${_pathSegments.join('/')}',
+                      fontSize: 26,
+                      accentSize: 28,
+                    ),
+                  ),
+                  _buildToolbar(connected),
+                  if (_searchMode) _buildSearchField(),
+                  Expanded(child: _buildBody(al, connected)),
+                  TransferBar(onClearFinished: () {}),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildToolbar(bool connected) {
     final al = AppLocalizations.of(context);
-    // Breadcrumb chips: root + each segment.
-    return Material(
-      type: MaterialType.transparency,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        color: const Color(0xFF16213E),
-        height: 48,
-        child: Row(
-          children: [
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: al.fmUp,
-              icon: Icon(
-                Icons.arrow_upward,
-                size: 20,
-                color: _currentPath == '/'
-                    ? Colors.grey.shade700
-                    : Colors.white70,
-              ),
-              onPressed: (_currentPath == '/' || _busy)
-                  ? null
-                  : () => _navigate(_parentOf(_currentPath)),
-            ),
-            Expanded(
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  _crumb('/', al.fmRootShort),
-                  for (var i = 0; i < _pathSegments.length; i++)
-                    _crumb(
-                      '/${_pathSegments.take(i + 1).join('/')}',
-                      _pathSegments[i],
-                    ),
-                ],
-              ),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: al.fmSearch,
-              icon: const Icon(
-                Icons.search,
-                size: 20,
-                color: Colors.blueAccent,
-              ),
-              onPressed: connected && !_busy
-                  ? (_searchMode ? _exitSearch : _enterSearch)
-                  : null,
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: al.fmUploadFile,
-              icon: const Icon(
-                Icons.file_upload_outlined,
-                size: 20,
-                color: Colors.blueAccent,
-              ),
-              onPressed: connected && !_busy ? _uploadOneFile : null,
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: al.fmUploadFolder,
-              icon: const Icon(
-                Icons.drive_folder_upload_outlined,
-                size: 20,
-                color: Colors.blueAccent,
-              ),
-              onPressed: connected && !_busy ? _uploadFolderRecursive : null,
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: al.fmNewFolder,
-              icon: const Icon(
-                Icons.create_new_folder_outlined,
-                size: 20,
-                color: Colors.blueAccent,
-              ),
-              onPressed: connected && !_busy ? _createFolder : null,
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: al.fmRefresh,
-              // Spin while the listing is in flight; disabled while another
-              // operation runs so requests don't stack.
-              icon: _loading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.blueAccent,
-                      ),
-                    )
-                  : const Icon(
-                      Icons.refresh,
-                      size: 20,
-                      color: Colors.blueAccent,
-                    ),
-              onPressed: connected && !_busy && !_loading ? _refresh : null,
-            ),
-          ],
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      decoration: const BoxDecoration(
+        border: Border(
+          top: BorderSide(color: GraphiteColors.hairline, width: 1),
+          bottom: BorderSide(color: GraphiteColors.hairline, width: 1),
         ),
+      ),
+      height: 52,
+      child: Row(
+        children: [
+          _ToolbarIconButton(
+            icon: Icons.arrow_upward_rounded,
+            tooltip: al.fmUp,
+            onPressed: (_currentPath == '/' || _busy)
+                ? null
+                : () => _navigate(_parentOf(_currentPath)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _crumb('/', al.fmRootShort),
+                for (var i = 0; i < _pathSegments.length; i++) ...[
+                  const SizedBox(width: 6),
+                  _crumb(
+                    '/${_pathSegments.take(i + 1).join('/')}',
+                    _pathSegments[i],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _ToolbarIconButton(
+            icon: Icons.search_rounded,
+            active: _searchMode,
+            tooltip: al.fmSearch,
+            onPressed: connected && !_busy
+                ? (_searchMode ? _exitSearch : _enterSearch)
+                : null,
+          ),
+          _ToolbarIconButton(
+            icon: Icons.file_upload_outlined,
+            tooltip: al.fmUploadFile,
+            onPressed: connected && !_busy ? _uploadOneFile : null,
+          ),
+          _ToolbarIconButton(
+            icon: Icons.drive_folder_upload_outlined,
+            tooltip: al.fmUploadFolder,
+            onPressed: connected && !_busy ? _uploadFolderRecursive : null,
+          ),
+          _ToolbarIconButton(
+            icon: Icons.create_new_folder_outlined,
+            tooltip: al.fmNewFolder,
+            onPressed: connected && !_busy ? _createFolder : null,
+          ),
+          _loading
+              ? const SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Padding(
+                    padding: EdgeInsets.all(8),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: GraphiteColors.ink,
+                    ),
+                  ),
+                )
+              : _ToolbarIconButton(
+                  icon: Icons.refresh_rounded,
+                  tooltip: al.fmRefresh,
+                  onPressed: connected && !_busy && !_loading ? _refresh : null,
+                ),
+        ],
       ),
     );
   }
 
   Widget _crumb(String path, String label) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: TextButton.icon(
-        style: TextButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          minimumSize: Size.zero,
-          foregroundColor: Colors.blueAccent,
-        ),
-        onPressed: path == _currentPath ? null : () => _navigate(path),
-        icon: label == '/'
-            ? const Icon(Icons.home_outlined, size: 14)
-            : const SizedBox.shrink(),
-        label: Text(label, style: const TextStyle(fontSize: 12)),
+    final active = path == _currentPath;
+    return Center(
+      child: GraphiteChip(
+        label: label,
+        icon: label == '/' ? Icons.home_outlined : null,
+        style: active ? GraphiteChipStyle.selected : GraphiteChipStyle.filled,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        onTap: active ? null : () => _navigate(path),
       ),
     );
   }
 
   Widget _buildBody(AppLocalizations al, bool connected) {
     if (!connected) {
-      return Center(
-        child: Text(
-          al.fmNotConnected,
-          style: const TextStyle(color: Colors.grey, fontSize: 13),
-        ),
-      );
+      return GraphiteEmptyState(title: al.fmNotConnected);
     }
     if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: Colors.blue));
+      return const Center(
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: GraphiteColors.ink,
+        ),
+      );
     }
     if (_searchMode) {
       return _buildSearchResults(al);
     }
     if (_entries.isEmpty) {
-      // Pull-to-refresh also works on the empty state, so a folder that
-      // failed to load or really is empty can always be re-fetched.
       return RefreshIndicator(
-        color: Colors.blue,
-        backgroundColor: const Color(0xFF1A1A2E),
+        color: GraphiteColors.ink,
+        backgroundColor: GraphiteColors.module,
         onRefresh: _refresh,
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             child: SizedBox(
               height: constraints.maxHeight,
-              child: Center(
-                child: Text(
-                  al.fmEmpty,
-                  style: const TextStyle(color: Colors.grey, fontSize: 13),
-                ),
-              ),
+              child: GraphiteEmptyState(title: al.fmEmpty),
             ),
           ),
         ),
       );
     }
     return RefreshIndicator(
-      color: Colors.blue,
-      backgroundColor: const Color(0xFF1A1A2E),
+      color: GraphiteColors.ink,
+      backgroundColor: GraphiteColors.module,
       onRefresh: _refresh,
-      child: ListView.builder(
-        itemCount: _entries.length,
-        itemBuilder: (context, index) {
-          final entry = _entries[index];
-          return GestureDetector(
-            // Desktop right-click: the same actions sheet as a long press.
-            onSecondaryTapUp: (_) => _showEntryActions(entry),
-            child: ListTile(
-              dense: true,
-              leading: Icon(
-                _iconFor(entry),
-                size: 20,
-                color: entry.isFile ? Colors.blueGrey : Colors.amber.shade300,
-              ),
-              title: Text(
-                entry.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-              ),
-              subtitle: entry.isFile
-                  ? Text(
-                      '${_formatSize(entry.size)}   '
-                              '${DateTime.fromMillisecondsSinceEpoch(entry.datetime * 1000)}'
-                          .trim(),
-                      style: const TextStyle(color: Colors.grey, fontSize: 11),
-                    )
-                  : null,
-              trailing: const SizedBox(width: 0),
-              onTap: () {
-                if (entry.isFile) {
-                  _showEntryActions(entry);
-                } else {
-                  _navigate(_join(_currentPath, entry.name));
-                }
-              },
-              onLongPress: () => _showEntryActions(entry),
+      child: ListView(
+        padding: const EdgeInsets.symmetric(
+          horizontal: GraphiteSpacing.margin,
+          vertical: 14,
+        ),
+        children: [
+          GraphiteModule(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final (index, entry) in _entries.indexed) ...[
+                  if (index > 0)
+                    const GraphiteHairline(
+                      margin: EdgeInsets.symmetric(horizontal: 16),
+                    ),
+                  GestureDetector(
+                    onSecondaryTapUp: (_) => _showEntryActions(entry),
+                    child: InkWell(
+                      onTap: () {
+                        if (entry.isFile) {
+                          _showEntryActions(entry);
+                        } else {
+                          _navigate(_join(_currentPath, entry.name));
+                        }
+                      },
+                      onLongPress: () => _showEntryActions(entry),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 24,
+                              child: Text(
+                                (index + 1).toString().padLeft(2, '0'),
+                                style: GraphiteType.monoIndex(),
+                              ),
+                            ),
+                            Icon(
+                              _iconFor(entry),
+                              size: 18,
+                              color: GraphiteColors.secondary,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                entry.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GraphiteType.rowLabel(
+                                  color: GraphiteColors.ink,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            if (entry.isFile)
+                              Text(
+                                _formatSize(entry.size),
+                                style: GraphiteType.monoIndex(),
+                              )
+                            else
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                color: GraphiteColors.tertiary,
+                                size: 18,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildSearchField() {
     final al = AppLocalizations.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      color: const Color(0xFF16213E),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        GraphiteSpacing.margin,
+        12,
+        GraphiteSpacing.margin,
+        0,
+      ),
       child: Row(
         children: [
           Expanded(
             child: TextField(
               controller: _searchController,
               autofocus: true,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: GraphiteType.body(color: GraphiteColors.ink),
               decoration: InputDecoration(
                 hintText: al.fmSearchHint,
-                hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
-                border: InputBorder.none,
-                icon: const Icon(Icons.search, color: Colors.grey, size: 18),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: GraphiteColors.secondary,
+                  size: 18,
+                ),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
               ),
               onChanged: _onSearchChanged,
             ),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.close, size: 18, color: Colors.grey),
+          const SizedBox(width: 8),
+          _ToolbarIconButton(
+            icon: Icons.close_rounded,
+            tooltip: al.cancel,
             onPressed: _exitSearch,
           ),
         ],
@@ -858,49 +880,90 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
 
   Widget _buildSearchResults(AppLocalizations al) {
     if (_searching) {
-      return const Center(child: CircularProgressIndicator(color: Colors.blue));
-    }
-    if (_searchHits.isEmpty) {
-      return Center(
-        child: Text(
-          al.fmNoResults,
-          style: const TextStyle(color: Colors.grey, fontSize: 13),
+      return const Center(
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: GraphiteColors.ink,
         ),
       );
     }
-    return ListView.builder(
-      itemCount: _searchHits.length,
-      itemBuilder: (context, index) {
-        final hit = _searchHits[index];
-        return ListTile(
-          dense: true,
-          leading: Icon(
-            _iconFor(hit.entry),
-            size: 20,
-            color: hit.entry.isFile ? Colors.blueGrey : Colors.amber.shade300,
+    if (_searchHits.isEmpty) {
+      return GraphiteEmptyState(title: al.fmNoResults);
+    }
+    return ListView(
+      padding: const EdgeInsets.symmetric(
+        horizontal: GraphiteSpacing.margin,
+        vertical: 14,
+      ),
+      children: [
+        GraphiteModule(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (final (index, hit) in _searchHits.indexed) ...[
+                if (index > 0)
+                  const GraphiteHairline(
+                    margin: EdgeInsets.symmetric(horizontal: 16),
+                  ),
+                InkWell(
+                  onTap: () {
+                    if (hit.entry.isFile) {
+                      _downloadHit(hit);
+                    } else {
+                      _navigate(_join(_currentPath, hit.relativePath));
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 24,
+                          child: Text(
+                            (index + 1).toString().padLeft(2, '0'),
+                            style: GraphiteType.monoIndex(),
+                          ),
+                        ),
+                        Icon(
+                          _iconFor(hit.entry),
+                          size: 18,
+                          color: GraphiteColors.secondary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                hit.entry.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GraphiteType.rowLabel(
+                                  color: GraphiteColors.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                hit.relativePath,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GraphiteType.meta(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-          title: Text(
-            hit.entry.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
-          ),
-          subtitle: Text(
-            hit.relativePath,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.grey, fontSize: 11),
-          ),
-          onTap: () {
-            if (hit.entry.isFile) {
-              // Download straight from search results.
-              _downloadHit(hit);
-            } else {
-              _navigate(_join(_currentPath, hit.relativePath));
-            }
-          },
-        );
-      },
+        ),
+      ],
     );
   }
 
@@ -974,33 +1037,67 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
   Widget build(BuildContext context) {
     final al = AppLocalizations.of(context);
     return AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
-      title: Text(
-        al.fmNewFolder,
-        style: const TextStyle(color: Colors.white, fontSize: 18),
-      ),
+      title: Text(al.fmNewFolder),
       content: TextField(
         controller: _controller,
         autofocus: true,
-        style: const TextStyle(color: Colors.white),
-        decoration: InputDecoration(
-          hintText: al.fmNewFolderName,
-          hintStyle: const TextStyle(color: Colors.grey),
-        ),
+        style: GraphiteType.body(color: GraphiteColors.ink),
+        decoration: InputDecoration(hintText: al.fmNewFolderName),
       ),
       actions: [
-        TextButton(
+        GraphitePillButton.compact(
+          label: al.cancel,
+          variant: GraphitePillVariant.ghost,
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(al.cancel, style: const TextStyle(color: Colors.grey)),
         ),
-        TextButton(
+        GraphitePillButton.compact(
+          label: al.send,
+          variant: GraphitePillVariant.primary,
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: Text(
-            al.send,
-            style: const TextStyle(color: Colors.blueAccent),
-          ),
         ),
       ],
+    );
+  }
+}
+
+class _ToolbarIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool active;
+
+  const _ToolbarIconButton({
+    required this.icon,
+    required this.tooltip,
+    this.onPressed,
+    this.active = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: active
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+                  border: Border.all(color: GraphiteColors.ink, width: 1),
+                )
+              : null,
+          child: Icon(
+            icon,
+            size: 17,
+            color: onPressed == null
+                ? GraphiteColors.tertiary
+                : GraphiteColors.ink,
+          ),
+        ),
+      ),
     );
   }
 }

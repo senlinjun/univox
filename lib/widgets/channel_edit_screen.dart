@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
 import '../models/channel.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 /// What the channel create/edit page submits. Raw field values — the caller
 /// maps them onto the notifier's tri-state semantics per flow:
@@ -205,204 +207,201 @@ class _ChannelEditScreenState extends State<ChannelEditScreen> {
     final al = AppLocalizations.of(context);
     final hasName = _name.text.trim().isNotEmpty;
     return Scaffold(
-      // Transparent so the app-wide custom background shows through.
-      appBar: AppBar(
-        title: Text(
-          _isEdit ? al.channelEditTitle : al.channelCreateTitle,
-          style: const TextStyle(color: Colors.white, fontSize: 17),
-        ),
-        backgroundColor: const Color(0xFF16213E),
-        foregroundColor: Colors.white,
-        elevation: 0,
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextField(
-              controller: _name,
-              autofocus: !_isEdit,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.channelNameLabel,
-                labelStyle: const TextStyle(color: Colors.grey),
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _topic,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.channelTopicLabel,
-                labelStyle: const TextStyle(color: Colors.grey),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _description,
-              minLines: 2,
-              maxLines: 4,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.channelDescriptionLabel,
-                labelStyle: const TextStyle(color: Colors.grey),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _password,
-              obscureText: true,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.channelPasswordHint,
-                labelStyle: const TextStyle(color: Colors.grey),
-                // Editing only: the field starts empty because the current
-                // password is never known client-side — state what an empty
-                // submit does (helperText stays visible while typing).
-                helperText: _isEdit ? al.channelPasswordHelper : null,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _maxClients,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.channelMaxClientsLabel,
-                labelStyle: const TextStyle(color: Colors.grey),
-                helperText: al.channelMaxClientsHelper,
-              ),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<_FamilyMode>(
-              initialValue: _family,
-              dropdownColor: const Color(0xFF1A1A2E),
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.channelMaxFamilyLabel,
-                labelStyle: const TextStyle(color: Colors.grey),
-                enabledBorder: const UnderlineInputBorder(
-                  borderSide: BorderSide(color: Color(0xFF2A2A4A)),
+      // Transparent so the 24pt drafting grid and custom background show through.
+      body: Column(
+        children: [
+          GraphiteNavBar(
+            title: _isEdit ? al.channelEditTitle : al.channelCreateTitle,
+          ),
+          Expanded(
+            child: SafeArea(
+              top: false,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GraphiteSpacing.margin,
+                  vertical: 14,
                 ),
-              ),
-              items: [
-                DropdownMenuItem(
-                  value: _FamilyMode.inherit,
-                  child: Text(al.channelMaxFamilyInherit),
-                ),
-                DropdownMenuItem(
-                  value: _FamilyMode.unlimited,
-                  child: Text(al.channelMaxFamilyUnlimited),
-                ),
-                DropdownMenuItem(
-                  value: _FamilyMode.limited,
-                  child: Text(al.channelMaxFamilyLimited),
-                ),
-              ],
-              onChanged: (v) =>
-                  setState(() => _family = v ?? _FamilyMode.inherit),
-            ),
-            if (_family == _FamilyMode.limited) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _maxFamilyValue,
-                keyboardType: TextInputType.number,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: al.channelMaxFamilyLimited,
-                  labelStyle: const TextStyle(color: Colors.grey),
-                ),
-              ),
-            ],
-            // channelcreate rejects channel_needed_talk_power — the field is
-            // edit-only; set it after creating the channel.
-            if (_isEdit) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _neededTalkPower,
-                keyboardType: TextInputType.number,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: al.channelNeededTalkPowerLabel,
-                  labelStyle: const TextStyle(color: Colors.grey),
-                  helperText: al.channelTalkPowerHelper,
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            DropdownButtonFormField<_ChannelType>(
-              initialValue: _type,
-              dropdownColor: const Color(0xFF1A1A2E),
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.channelTypeLabel,
-                labelStyle: const TextStyle(color: Colors.grey),
-                enabledBorder: const UnderlineInputBorder(
-                  borderSide: BorderSide(color: Color(0xFF2A2A4A)),
-                ),
-              ),
-              items: [
-                DropdownMenuItem(
-                  value: _ChannelType.temporary,
-                  child: Text(al.channelTypeTemporary),
-                ),
-                DropdownMenuItem(
-                  value: _ChannelType.semiPermanent,
-                  child: Text(al.channelTypeSemiPermanent),
-                ),
-                DropdownMenuItem(
-                  value: _ChannelType.permanent,
-                  child: Text(al.channelTypePermanent),
-                ),
-              ],
-              onChanged: (v) =>
-                  setState(() => _type = v ?? _ChannelType.temporary),
-            ),
-            // The delete delay only applies to temporary channels.
-            if (_type == _ChannelType.temporary) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _deleteDelay,
-                keyboardType: TextInputType.number,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: al.channelDeleteDelayLabel,
-                  labelStyle: const TextStyle(color: Colors.grey),
-                  helperText: al.channelDeleteDelayHelper,
-                ),
-              ),
-            ],
-            SwitchListTile(
-              value: _isDefault,
-              onChanged: (v) => setState(() => _isDefault = v),
-              title: Text(
-                al.channelIsDefaultLabel,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-              ),
-              contentPadding: EdgeInsets.zero,
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: hasName ? _submit : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueAccent,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: Colors.blueAccent.withValues(
-                    alpha: 0.3,
+                children: [
+                  GraphiteModule(
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _name,
+                          autofocus: !_isEdit,
+                          style: GraphiteType.body(color: GraphiteColors.ink),
+                          decoration: InputDecoration(
+                            labelText: al.channelNameLabel,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _topic,
+                          style: GraphiteType.body(color: GraphiteColors.ink),
+                          decoration: InputDecoration(
+                            labelText: al.channelTopicLabel,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _description,
+                          minLines: 2,
+                          maxLines: 4,
+                          style: GraphiteType.body(color: GraphiteColors.ink),
+                          decoration: InputDecoration(
+                            labelText: al.channelDescriptionLabel,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _password,
+                          obscureText: true,
+                          style: GraphiteType.body(color: GraphiteColors.ink),
+                          decoration: InputDecoration(
+                            labelText: al.channelPasswordHint,
+                            helperText: _isEdit
+                                ? al.channelPasswordHelper
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _maxClients,
+                          keyboardType: TextInputType.number,
+                          style: GraphiteType.body(
+                            color: GraphiteColors.ink,
+                            tabularDigits: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: al.channelMaxClientsLabel,
+                            helperText: al.channelMaxClientsHelper,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<_FamilyMode>(
+                          initialValue: _family,
+                          dropdownColor: GraphiteColors.module,
+                          style: GraphiteType.body(color: GraphiteColors.ink),
+                          decoration: InputDecoration(
+                            labelText: al.channelMaxFamilyLabel,
+                          ),
+                          items: [
+                            DropdownMenuItem(
+                              value: _FamilyMode.inherit,
+                              child: Text(al.channelMaxFamilyInherit),
+                            ),
+                            DropdownMenuItem(
+                              value: _FamilyMode.unlimited,
+                              child: Text(al.channelMaxFamilyUnlimited),
+                            ),
+                            DropdownMenuItem(
+                              value: _FamilyMode.limited,
+                              child: Text(al.channelMaxFamilyLimited),
+                            ),
+                          ],
+                          onChanged: (v) => setState(
+                            () => _family = v ?? _FamilyMode.inherit,
+                          ),
+                        ),
+                        if (_family == _FamilyMode.limited) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _maxFamilyValue,
+                            keyboardType: TextInputType.number,
+                            style: GraphiteType.body(
+                              color: GraphiteColors.ink,
+                              tabularDigits: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: al.channelMaxFamilyLimited,
+                            ),
+                          ),
+                        ],
+                        if (_isEdit) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _neededTalkPower,
+                            keyboardType: TextInputType.number,
+                            style: GraphiteType.body(
+                              color: GraphiteColors.ink,
+                              tabularDigits: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: al.channelNeededTalkPowerLabel,
+                              helperText: al.channelTalkPowerHelper,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<_ChannelType>(
+                          initialValue: _type,
+                          dropdownColor: GraphiteColors.module,
+                          style: GraphiteType.body(color: GraphiteColors.ink),
+                          decoration: InputDecoration(
+                            labelText: al.channelTypeLabel,
+                          ),
+                          items: [
+                            DropdownMenuItem(
+                              value: _ChannelType.temporary,
+                              child: Text(al.channelTypeTemporary),
+                            ),
+                            DropdownMenuItem(
+                              value: _ChannelType.semiPermanent,
+                              child: Text(al.channelTypeSemiPermanent),
+                            ),
+                            DropdownMenuItem(
+                              value: _ChannelType.permanent,
+                              child: Text(al.channelTypePermanent),
+                            ),
+                          ],
+                          onChanged: (v) => setState(
+                            () => _type = v ?? _ChannelType.temporary,
+                          ),
+                        ),
+                        if (_type == _ChannelType.temporary) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _deleteDelay,
+                            keyboardType: TextInputType.number,
+                            style: GraphiteType.body(
+                              color: GraphiteColors.ink,
+                              tabularDigits: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: al.channelDeleteDelayLabel,
+                              helperText: al.channelDeleteDelayHelper,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        const GraphiteHairline(),
+                        const SizedBox(height: 4),
+                        SwitchListTile(
+                          value: _isDefault,
+                          onChanged: (v) => setState(() => _isDefault = v),
+                          title: Text(
+                            al.channelIsDefaultLabel,
+                            style: GraphiteType.rowLabel(
+                              color: GraphiteColors.ink,
+                            ),
+                          ),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ],
+                    ),
                   ),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
+                  const SizedBox(height: GraphiteSpacing.sectionGap),
+                  GraphitePillPair(
+                    ghostLabel: al.cancel,
+                    onGhost: () => Navigator.of(context).pop(),
+                    primaryLabel: al.save,
+                    onPrimary: hasName ? _submit : null,
                   ),
-                ),
-                child: Text(al.save),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

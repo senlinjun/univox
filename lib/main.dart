@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_notifier/local_notifier.dart';
@@ -11,6 +10,8 @@ import 'models/app_locale.dart';
 import 'models/background_settings.dart';
 import 'screens/home_screen.dart';
 import 'services/sfx_pack_service.dart';
+import 'theme/graphite_query_tokens.dart';
+import 'theme/graphite_query_widgets.dart';
 import 'widgets/desktop_window_scope.dart';
 
 Future<void> main() async {
@@ -51,50 +52,10 @@ class TeamSpeakApp extends ConsumerWidget {
       locale: locale,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
-      theme: ThemeData.dark().copyWith(
-        // Scaffolds paint nothing themselves — the app-wide background layer
-        // in [builder] below shows through. Without a custom image that layer
-        // is the original solid color, so the look is unchanged.
-        scaffoldBackgroundColor: Colors.transparent,
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF16213E),
-          foregroundColor: Colors.white,
-          elevation: 0,
-        ),
-        cardColor: const Color(0xFF1A1A2E),
-        dividerColor: const Color(0xFF2A2A4A),
-        // Page transitions fade routes over an opaque scrim by default
-        // (FadeForwards on Android pads with ColorScheme.surface for the
-        // whole animation, Zoom on desktop draws a 60% surface tint), which
-        // would hide the app-wide background until the animation completes.
-        // Transparent transition backgrounds keep the wallpaper visible while
-        // pages animate; the background layer's base color below the navigator
-        // still prevents any black flash between two fading pages.
-        pageTransitionsTheme: const PageTransitionsTheme(
-          builders: {
-            // fallbackColor only affects programmatic push/pop, which the
-            // predictive back builder serves through its FadeForwards
-            // fallback; the actual back-gesture animation has no scrim.
-            TargetPlatform.android: PredictiveBackPageTransitionsBuilder(
-              fallbackColor: Colors.transparent,
-            ),
-            // Zoom's scrim is applied via withOpacity and can therefore not
-            // be made fully transparent — desktop uses the fade-forwards
-            // transition instead (slide + fade, matching Android).
-            TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(
-              backgroundColor: Colors.transparent,
-            ),
-            TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(
-              backgroundColor: Colors.transparent,
-            ),
-            TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-            TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-          },
-        ),
-      ),
-      // App-wide custom background: base color → optional image → dim
-      // overlay → real content. Cards, app bars and dialogs stay opaque so
-      // text remains readable on light wallpapers.
+      theme: GraphiteQueryTheme.dark(),
+      // App-wide custom background: 24pt drafting grid canvas -> optional image
+      // -> dim overlay -> real content. Flat #1F1F1F modules keep text crisp
+      // even over bright wallpapers.
       builder: (context, child) {
         return Consumer(
           builder: (context, ref, _) {
@@ -111,7 +72,7 @@ class TeamSpeakApp extends ConsumerWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      const ColoredBox(color: Color(0xFF0F0F23)),
+                      const GraphiteGridBackdrop(),
                       if (path != null)
                         Image.file(
                           File(path),

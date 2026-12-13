@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
-
-import '../l10n/generated/app_localizations.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../models/chat_message.dart';
 import '../models/ts_state.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 import 'ts_rich_text.dart';
 
 /// The chat bottom-sheet body: a conversation tab row (channel / server /
-/// per-peer private chats), the message list of the selected conversation
-/// and the input row routing to the matching send target.
+/// per-peer private chats), research-thread message list of the selected
+/// conversation and the outlined input row routing to the matching send target.
 class ChatPanel extends ConsumerStatefulWidget {
   const ChatPanel({super.key});
 
@@ -93,11 +93,17 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
   IconData _conversationIcon(String conversation) {
     if (conversation == 'channel') return Icons.tag;
     if (conversation == 'server') return Icons.public;
-    return Icons.person;
+    return Icons.person_outline_rounded;
   }
 
   int _unreadCount(TsConnectionState conn, String conversation) {
     return conn.unreadIds[conversation]?.length ?? 0;
+  }
+
+  String _formatTime(DateTime ts) {
+    final h = ts.hour.toString().padLeft(2, '0');
+    final m = ts.minute.toString().padLeft(2, '0');
+    return '$h:$m';
   }
 
   @override
@@ -118,8 +124,6 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
       ),
       (_, __) {
         _scrollToBottom();
-        // A message in the conversation currently on screen (someone else's,
-        // or the echo of our own send) is seen the moment it shows up.
         _notifier.markConversationSeen(
           ref.read(tsConnectionProvider.select((s) => s.selectedConversation)),
         );
@@ -135,11 +139,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
       if (next == null) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            al.messageSendFailed(next),
-            style: const TextStyle(color: Colors.white),
-          ),
-          backgroundColor: Colors.red.shade800,
+          content: Text(al.messageSendFailed(next)),
           duration: const Duration(seconds: 3),
         ),
       );
@@ -148,50 +148,58 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
 
     return Column(
       children: [
+        const GraphiteSheetHandle(),
         _buildConversationTabs(conn, al),
+        const GraphiteHairline(),
         Expanded(
           child: messages.isEmpty
-              ? Center(
-                  child: Text(
-                    AppLocalizations.of(context).noMessagesYet,
-                    style: const TextStyle(color: Colors.grey),
-                  ),
-                )
+              ? GraphiteEmptyState(title: al.noMessagesYet)
               : ListView.builder(
                   controller: _scrollController,
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                   itemCount: messages.length,
                   itemBuilder: (context, index) =>
                       _buildMessageTile(context, messages[index], conn),
                 ),
         ),
+        const GraphiteHairline(),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          color: const Color(0xFF1A1A2E),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
-                  decoration: InputDecoration(
-                    hintText: AppLocalizations.of(context).sendMessageHint,
-                    hintStyle: const TextStyle(color: Colors.grey),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
+          color: GraphiteColors.canvas,
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: SafeArea(
+            top: false,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    style: GraphiteType.body(
+                      color: GraphiteColors.ink,
+                      fontSize: 15,
                     ),
+                    decoration: InputDecoration(
+                      hintText: al.sendMessageHint,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                    ),
+                    onSubmitted: (_) => _sendMessage(),
                   ),
-                  onSubmitted: (_) => _sendMessage(),
                 ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.send, color: Colors.blue, size: 20),
-                onPressed: _sendMessage,
-              ),
-            ],
+                const SizedBox(width: 10),
+                GraphitePillButton.compact(
+                  label: al.send,
+                  icon: Icons.arrow_upward_rounded,
+                  variant: GraphitePillVariant.primary,
+                  onPressed: _sendMessage,
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -200,115 +208,34 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
 
   Widget _buildConversationTabs(TsConnectionState conn, AppLocalizations al) {
     final notifier = _notifier;
-    return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF12122A),
-        border: Border(bottom: BorderSide(color: Color(0xFF2A2A4A))),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Row(
-          children: [
-            for (final conversation in conn.openConversations)
-              _buildConversationChip(
-                conn,
-                al,
-                conversation,
-                selected: conversation == conn.selectedConversation,
-                onSelect: () {
-                  notifier.selectConversation(conversation);
-                  _scrollToBottom();
-                },
-                onClose: conversation == 'channel'
-                    ? null
-                    : () => notifier.closeConversation(conversation),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildConversationChip(
-    TsConnectionState conn,
-    AppLocalizations al,
-    String conversation, {
-    required bool selected,
-    required VoidCallback onSelect,
-    VoidCallback? onClose,
-  }) {
-    final unread = _unreadCount(conn, conversation);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
-      child: Material(
-        color: selected ? const Color(0xFF1E2A4A) : const Color(0xFF1A1A2E),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: selected ? Colors.blue : const Color(0xFF2A2A4A),
-          ),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: selected ? null : onSelect,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 10, top: 5, bottom: 5),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  _conversationIcon(conversation),
-                  size: 13,
-                  color: selected ? Colors.blue : Colors.grey,
-                ),
-                const SizedBox(width: 4),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 120),
-                  child: Text(
-                    _conversationLabel(conn, conversation, al),
-                    style: TextStyle(
-                      color: selected ? Colors.white : Colors.grey,
-                      fontSize: 12,
-                      fontWeight: selected
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                  ),
-                ),
-                if (unread > 0) ...[
-                  const SizedBox(width: 5),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.blue,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '$unread',
-                      style: const TextStyle(color: Colors.white, fontSize: 10),
-                    ),
-                  ),
-                ],
-                if (onClose != null)
-                  GestureDetector(
-                    onTap: onClose,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 5),
-                      child: Icon(Icons.close, size: 13, color: Colors.grey),
-                    ),
-                  )
-                else
-                  const SizedBox(width: 8),
-              ],
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+      child: Row(
+        children: [
+          for (final (i, conversation) in conn.openConversations.indexed) ...[
+            if (i > 0) const SizedBox(width: GraphiteSpacing.chipGap),
+            GraphiteChip(
+              label: _conversationLabel(conn, conversation, al),
+              count: _unreadCount(conn, conversation) > 0
+                  ? '${_unreadCount(conn, conversation)}'
+                  : null,
+              icon: _conversationIcon(conversation),
+              style: conversation == conn.selectedConversation
+                  ? GraphiteChipStyle.selected
+                  : GraphiteChipStyle.filled,
+              onTap: conversation == conn.selectedConversation
+                  ? null
+                  : () {
+                      notifier.selectConversation(conversation);
+                      _scrollToBottom();
+                    },
+              onClose: conversation == 'channel'
+                  ? null
+                  : () => notifier.closeConversation(conversation),
             ),
-          ),
-        ),
+          ],
+        ],
       ),
     );
   }
@@ -318,35 +245,75 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     ChatMessage msg,
     TsConnectionState conn,
   ) {
-    // Event-driven lines (welcome message, channel enter/leave, moves,
-    // pokes): dimmed, centered, no sender prefix — still rich text, the
-    // welcome message often carries links.
     if (msg.isSystem) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         child: TsRichText(
           text: msg.message,
           textAlign: TextAlign.center,
-          baseStyle: const TextStyle(
-            color: Colors.white60,
-            fontSize: 12,
-            fontStyle: FontStyle.italic,
+          baseStyle: GraphiteType.meta(
+            color: GraphiteColors.secondary,
+            fontSize: 12.5,
           ),
+          linkColor: GraphiteColors.ink,
         ),
       );
     }
+
     final isOwn = msg.fromClientId == conn.ownClientId;
+    final card = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: isOwn ? GraphiteColors.chip : GraphiteColors.module,
+        borderRadius: BorderRadius.circular(GraphiteRadii.module),
+        border: isOwn
+            ? Border.all(color: GraphiteColors.outline, width: 1)
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            msg.fromClient,
+            style: GraphiteType.moduleHead(
+              color: GraphiteColors.ink,
+              fontSize: 13.5,
+            ),
+          ),
+          const SizedBox(height: 5),
+          TsRichText(
+            text: msg.message,
+            baseStyle: GraphiteType.body(
+              color: GraphiteColors.text,
+              fontSize: 14.5,
+            ),
+            linkColor: GraphiteColors.ink,
+          ),
+        ],
+      ),
+    );
+
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: TsRichText(
-        text: msg.message,
-        prefix: '${msg.fromClient}: ',
-        prefixStyle: TextStyle(
-          color: isOwn ? Colors.blue : Colors.tealAccent,
-          fontWeight: FontWeight.bold,
-          fontSize: 13,
+      padding: EdgeInsets.only(
+        top: 4,
+        bottom: 8,
+        left: isOwn ? 46 : 0,
+        right: isOwn ? 0 : 46,
+      ),
+      child: Align(
+        alignment: isOwn ? Alignment.centerRight : Alignment.centerLeft,
+        child: Column(
+          crossAxisAlignment: isOwn
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            card,
+            const SizedBox(height: 4),
+            Text(_formatTime(msg.timestamp), style: GraphiteType.monoIndex()),
+          ],
         ),
-        baseStyle: const TextStyle(color: Colors.white, fontSize: 13),
       ),
     );
   }

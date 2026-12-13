@@ -7,6 +7,8 @@ import '../models/server.dart';
 import '../models/ts_state.dart';
 import '../services/ota_service.dart';
 import '../services/recording_service.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 import '../widgets/server_form_dialog.dart';
 import '../widgets/spotlight_tour.dart';
 import 'server_screen.dart';
@@ -51,7 +53,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppLocalizations.of(context).recordingAutoSaved(count)),
-          backgroundColor: Colors.green,
         ),
       );
     } else if (svc.pendingAutoExportError != null) {
@@ -59,7 +60,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppLocalizations.of(context).recordingSaveFailed),
-          backgroundColor: Colors.red,
         ),
       );
     }
@@ -111,109 +111,252 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final serverState = ref.watch(serverListProvider);
+    final al = AppLocalizations.of(context);
+    final servers = serverState.servers;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('NEk0'),
-        backgroundColor: const Color(0xFF16213E),
-        foregroundColor: Colors.white,
-        elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings_outlined, color: Colors.white70),
-            tooltip: AppLocalizations.of(context).settings,
-            onPressed: _openSettings,
-          ),
-          IconButton(
-            icon: const Icon(Icons.help_outline, color: Colors.white70),
-            tooltip: AppLocalizations.of(context).guide,
-            onPressed: _showGuide,
-          ),
-          IconButton(
-            key: _addServerKey,
-            icon: const Icon(Icons.add),
-            tooltip: AppLocalizations.of(context).addServer,
-            onPressed: () => _addOrEditServer(context, ref),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildNavBar(al),
+          Expanded(
+            child: serverState.loading
+                ? const Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: GraphiteColors.ink,
+                    ),
+                  )
+                : servers.isEmpty
+                ? _buildCoverEmptyState(context, ref, al)
+                : _buildServerThreadList(context, ref, al, servers),
           ),
         ],
-      ),
-      body: SafeArea(
-        child: serverState.loading
-            ? const Center(child: CircularProgressIndicator(color: Colors.blue))
-            : serverState.servers.isEmpty
-            ? _buildEmpty(context, ref)
-            : ListView.separated(
-                padding: const EdgeInsets.all(8),
-                itemCount: serverState.servers.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 4),
-                itemBuilder: (context, index) =>
-                    _buildServerTile(context, ref, serverState.servers[index]),
-              ),
       ),
     );
   }
 
-  Widget _buildEmpty(BuildContext context, WidgetRef ref) {
-    return Center(
-      child: Column(
+  Widget _buildNavBar(AppLocalizations al) {
+    return GraphiteNavBar(
+      title: '',
+      showBack: false,
+      leading: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.dns, size: 64, color: Colors.grey),
-          const SizedBox(height: 16),
-          Text(
-            AppLocalizations.of(context).noServersAdded,
-            style: const TextStyle(color: Colors.grey, fontSize: 16),
+          const GraphiteAsterisk(size: 15),
+          const SizedBox(width: 8),
+          Text('NEk0', style: GraphiteType.navTitle()),
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _NavIconAction(
+            icon: Icons.help_outline_rounded,
+            tooltip: al.guide,
+            onPressed: _showGuide,
           ),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
+          const SizedBox(width: 4),
+          _NavIconAction(
+            key: _addServerKey,
+            icon: Icons.add_rounded,
+            tooltip: al.addServer,
             onPressed: () => _addOrEditServer(context, ref),
-            icon: const Icon(Icons.add),
-            label: Text(AppLocalizations.of(context).addServer),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+          ),
+          const SizedBox(width: 4),
+          _NavIconAction(
+            icon: Icons.tune_rounded,
+            tooltip: al.settings,
+            onPressed: _openSettings,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildServerTile(BuildContext context, WidgetRef ref, Server server) {
-    return Card(
-      color: const Color(0xFF1A1A2E),
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        leading: const Icon(Icons.dns, color: Colors.blue),
-        title: Text(
-          server.name,
-          style: const TextStyle(color: Colors.white, fontSize: 15),
-        ),
-        subtitle: Text(
-          '${server.address} (${server.nickname})',
-          style: const TextStyle(color: Colors.grey, fontSize: 12),
-        ),
-        trailing: PopupMenuButton<String>(
-          icon: const Icon(Icons.more_vert, color: Colors.grey),
-          onSelected: (action) {
-            switch (action) {
-              case 'edit':
-                _addOrEditServer(context, ref, existing: server);
-                break;
-              case 'delete':
-                _deleteServer(context, ref, server);
-                break;
-            }
-          },
-          itemBuilder: (_) => [
-            PopupMenuItem(
-              value: 'edit',
-              child: Text(AppLocalizations.of(context).edit),
+  /// Screen 1-inspired cover layout when no servers are saved yet: centered
+  /// hero headline on the 24pt drafting grid, quiet empty mark in the body,
+  /// and the 50/50 Ghost + Teal CTA pair pinned above the bottom inset.
+  Widget _buildCoverEmptyState(
+    BuildContext context,
+    WidgetRef ref,
+    AppLocalizations al,
+  ) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: GraphiteSpacing.margin),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 36),
+            GraphiteAccentHeading(
+              leadingText: 'NEk0 ',
+              accentText: al.voice,
+              subtitle: 'TeamSpeak 3',
+              fontSize: 40,
+              accentSize: 44,
+              centered: true,
             ),
-            PopupMenuItem(
-              value: 'delete',
-              child: Text(AppLocalizations.of(context).delete),
+            Expanded(
+              child: GraphiteEmptyState(
+                title: al.noServersAdded,
+                subtitle: al.guideAddDesc,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: GraphitePillPair(
+                ghostLabel: al.settings,
+                onGhost: _openSettings,
+                primaryLabel: al.addServer,
+                onPrimary: () => _addOrEditServer(context, ref),
+              ),
             ),
           ],
         ),
-        onTap: () => _connectTo(context, ref, server),
+      ),
+    );
+  }
+
+  /// Screen 2-inspired research-thread layout for saved bookmarks: light
+  /// title with one italic serif accent and stacked `#1F1F1F` `14pt` modules
+  /// separated by `12pt` gaps.
+  Widget _buildServerThreadList(
+    BuildContext context,
+    WidgetRef ref,
+    AppLocalizations al,
+    List<Server> servers,
+  ) {
+    return SafeArea(
+      top: false,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(
+          GraphiteSpacing.margin,
+          20,
+          GraphiteSpacing.margin,
+          24,
+        ),
+        itemCount: servers.length + 1,
+        separatorBuilder: (_, index) =>
+            SizedBox(height: index == 0 ? 14 : GraphiteSpacing.moduleGap),
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GraphiteAccentHeading(
+                  leadingText: 'NEk0 ',
+                  accentText: al.chatServer,
+                  subtitle: '${servers.length} · ${servers.first.nickname}',
+                  fontSize: 30,
+                  accentSize: 34,
+                ),
+                const SizedBox(height: GraphiteSpacing.sectionGap),
+                Row(
+                  children: [
+                    Text(al.chatServer, style: GraphiteType.sectionLabel()),
+                    const Spacer(),
+                    Text('${servers.length}', style: GraphiteType.monoIndex()),
+                  ],
+                ),
+              ],
+            );
+          }
+          final serverIndex = index - 1;
+          return _buildServerModule(
+            context,
+            ref,
+            al,
+            servers[serverIndex],
+            serverIndex,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildServerModule(
+    BuildContext context,
+    WidgetRef ref,
+    AppLocalizations al,
+    Server server,
+    int index,
+  ) {
+    final idxLabel = (index + 1).toString().padLeft(2, '0');
+    final metaLine = server.channel != null && server.channel!.isNotEmpty
+        ? '${server.nickname} · #${server.channel}'
+        : server.nickname;
+
+    return GraphiteModule(
+      onTap: () => _connectTo(context, ref, server),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  server.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GraphiteType.moduleHead(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(idxLabel, style: GraphiteType.monoIndex()),
+              const SizedBox(width: 2),
+              PopupMenuButton<String>(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: const Icon(
+                  Icons.more_horiz_rounded,
+                  size: 18,
+                  color: GraphiteColors.secondary,
+                ),
+                onSelected: (action) {
+                  switch (action) {
+                    case 'edit':
+                      _addOrEditServer(context, ref, existing: server);
+                    case 'delete':
+                      _deleteServer(context, ref, server);
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'edit', child: Text(al.edit)),
+                  PopupMenuItem(value: 'delete', child: Text(al.delete)),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            server.address,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GraphiteType.meta(
+              color: GraphiteColors.secondary,
+              tabularDigits: true,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const GraphiteHairline(),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  metaLine,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GraphiteType.meta(color: GraphiteColors.secondary),
+                ),
+              ),
+              const SizedBox(width: 10),
+              GraphiteChip.status(label: al.voice, dotTeal: index == 0),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -243,33 +386,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: Text(
-          AppLocalizations.of(ctx).deleteServerTitle,
-          style: const TextStyle(color: Colors.white),
-        ),
-        content: Text(
-          AppLocalizations.of(ctx).deleteServerBody(server.name),
-          style: const TextStyle(color: Colors.grey),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(
-              AppLocalizations.of(ctx).cancel,
-              style: const TextStyle(color: Colors.grey),
+      builder: (ctx) {
+        final al = AppLocalizations.of(ctx);
+        return AlertDialog(
+          title: Text(al.deleteServerTitle),
+          content: Text(al.deleteServerBody(server.name)),
+          actions: [
+            GraphitePillButton.compact(
+              label: al.cancel,
+              variant: GraphitePillVariant.ghost,
+              onPressed: () => Navigator.pop(ctx, false),
             ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(
-              AppLocalizations.of(ctx).delete,
-              style: const TextStyle(color: Colors.red),
+            GraphitePillButton.compact(
+              label: al.delete,
+              variant: GraphitePillVariant.primary,
+              onPressed: () => Navigator.pop(ctx, true),
             ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
     if (confirmed != true) return;
     ref.read(serverListProvider.notifier).removeServer(server.id);
@@ -295,11 +430,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           .push(MaterialPageRoute(builder: (_) => const ServerScreen()))
           .then((error) {
             if (error is String && error.isNotEmpty && context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(error), backgroundColor: Colors.red),
-              );
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(SnackBar(content: Text(error)));
             }
           });
     }
+  }
+}
+
+class _NavIconAction extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  const _NavIconAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+        child: SizedBox(
+          width: 36,
+          height: 36,
+          child: Icon(icon, size: 19, color: GraphiteColors.ink),
+        ),
+      ),
+    );
   }
 }

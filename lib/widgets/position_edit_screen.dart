@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/client.dart';
 import '../models/ts_state.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 /// The plane spans ±[planeExtent] meters on both axes; dragging clamps there.
 const double planeExtent = 10.0;
@@ -25,8 +27,12 @@ Future<void> openPositionEditor(BuildContext context, TsClient client) {
     return showDialog(
       context: context,
       builder: (_) => Dialog(
-        backgroundColor: const Color(0xFF12122A),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        backgroundColor: GraphiteColors.module,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(GraphiteRadii.module),
+          side: const BorderSide(color: GraphiteColors.hairline),
+        ),
         constraints: const BoxConstraints(maxWidth: 760),
         child: PositionEditor(client: client, asDialog: true),
       ),
@@ -48,17 +54,15 @@ class PositionEditScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final al = AppLocalizations.of(context);
     return Scaffold(
-      // Transparent so the app-wide custom background shows through.
-      appBar: AppBar(
-        title: Text(
-          al.positionTitle,
-          style: const TextStyle(color: Colors.white, fontSize: 17),
-        ),
-        backgroundColor: const Color(0xFF16213E),
-        foregroundColor: Colors.white,
-        elevation: 0,
+      // Transparent so the 24pt drafting grid and custom background show through.
+      body: Column(
+        children: [
+          GraphiteNavBar(title: al.positionTitle),
+          Expanded(
+            child: SafeArea(top: false, child: PositionEditor(client: client)),
+          ),
+        ],
       ),
-      body: SafeArea(child: PositionEditor(client: client)),
     );
   }
 }
@@ -148,22 +152,18 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
             children: [
               Row(
                 children: [
-                  Text(
-                    al.positionTitle,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+                  Text(al.positionTitle, style: GraphiteType.moduleHead()),
                   const Spacer(),
                   IconButton(
                     tooltip: MaterialLocalizations.of(
                       context,
                     ).closeButtonTooltip,
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close, size: 20),
-                    color: Colors.grey,
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: GraphiteColors.ink,
+                    ),
                   ),
                 ],
               ),
@@ -188,19 +188,17 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
   Widget _buildClientHeading() => Row(
     children: [
       Icon(
-        widget.client.isTalking ? Icons.mic : Icons.person,
-        color: widget.client.isTalking ? Colors.blue : Colors.grey,
-        size: 20,
+        widget.client.isTalking ? Icons.mic_rounded : Icons.person_outline,
+        color: widget.client.isTalking
+            ? GraphiteColors.teal
+            : GraphiteColors.ink,
+        size: 19,
       ),
       const SizedBox(width: 8),
       Expanded(
         child: Text(
           widget.client.nickname,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-          ),
+          style: GraphiteType.moduleHead(),
           overflow: TextOverflow.ellipsis,
         ),
       ),
@@ -245,24 +243,23 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
         positioned
             ? 'x: ${_x!.toStringAsFixed(1)} m,   y: ${_y!.toStringAsFixed(1)} m'
             : al.positionUnset,
-        style: const TextStyle(color: Colors.grey, fontSize: 13),
+        style: GraphiteType.monoIndex(
+          color: GraphiteColors.secondary,
+          fontSize: 13,
+        ),
       ),
       const SizedBox(height: 16),
-      OutlinedButton.icon(
+      GraphitePillButton.compact(
         onPressed: positioned ? () => _apply(null, null) : null,
-        icon: const Icon(Icons.restart_alt, size: 18),
-        label: Text(al.positionReset),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Colors.white,
-          disabledForegroundColor: Colors.grey,
-          side: const BorderSide(color: Color(0xFF2A2A4A)),
-        ),
+        icon: Icons.restart_alt,
+        label: al.positionReset,
+        variant: GraphitePillVariant.ghost,
       ),
       const SizedBox(height: 16),
       Text(
         al.positionHint,
         textAlign: TextAlign.start,
-        style: const TextStyle(color: Colors.grey, fontSize: 13, height: 1.5),
+        style: GraphiteType.meta(color: GraphiteColors.secondary),
       ),
     ],
   );
@@ -285,11 +282,11 @@ class _PlanePainter extends CustomPainter {
   /// Localized "Me" label under the center dot.
   final String selfLabel;
 
-  static const _background = Color(0xFF12122A);
-  static const _grid = Color(0xFF2A2A4A);
-  static const _axis = Color(0xFF3D3D66);
-  static const _self = Colors.blue;
-  static const _client = Color(0xFF30C0C0);
+  static const _background = GraphiteColors.module;
+  static const _grid = GraphiteColors.hairline;
+  static const _axis = GraphiteColors.outline;
+  static const _self = GraphiteColors.ink;
+  static const _client = GraphiteColors.teal;
 
   Offset _planeToPx(double x, double y, Size size) {
     final half = size.width / 2;

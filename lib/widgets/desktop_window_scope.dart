@@ -10,6 +10,7 @@ import '../models/app_locale.dart';
 import '../models/ts_state.dart';
 import '../models/window_settings.dart';
 import '../services/ts_ffi.dart';
+import '../theme/graphite_query_widgets.dart';
 
 /// Desktop-only root companion: owns the persistent tray icon, the
 /// window-close behavior (ask / hide to tray / quit) and the graceful exit
@@ -207,15 +208,17 @@ class _DesktopWindowScopeState extends ConsumerState<DesktopWindowScope>
               ],
             ),
             actions: [
-              TextButton(
+              GraphitePillButton.compact(
+                label: l10n.closeDialogHide,
+                variant: GraphitePillVariant.ghost,
                 onPressed: () =>
                     Navigator.of(dialogContext).pop(WindowCloseAction.hide),
-                child: Text(l10n.closeDialogHide),
               ),
-              FilledButton(
+              GraphitePillButton.compact(
+                label: l10n.closeDialogQuit,
+                variant: GraphitePillVariant.primary,
                 onPressed: () =>
                     Navigator.of(dialogContext).pop(WindowCloseAction.exit),
-                child: Text(l10n.closeDialogQuit),
               ),
             ],
           ),

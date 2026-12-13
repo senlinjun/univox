@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
 import '../models/server_info.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 enum ServerEditAction { save, createChannel }
 
@@ -134,126 +136,126 @@ class _ServerEditScreenState extends State<ServerEditScreen> {
     final canEdit = widget.canEdit;
     final hasName = _name.text.trim().isNotEmpty;
     return Scaffold(
-      // Transparent so the app-wide custom background shows through.
-      appBar: AppBar(
-        title: Text(
-          al.serverSettingsTitle,
-          style: const TextStyle(color: Colors.white, fontSize: 17),
-        ),
-        backgroundColor: const Color(0xFF16213E),
-        foregroundColor: Colors.white,
-        elevation: 0,
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (!canEdit) ...[
-              Row(
+      body: Column(
+        children: [
+          GraphiteNavBar(title: al.serverSettingsTitle),
+          Expanded(
+            child: SafeArea(
+              top: false,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GraphiteSpacing.margin,
+                  vertical: 14,
+                ),
                 children: [
-                  const Icon(Icons.lock_outline, size: 14, color: Colors.amber),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      al.serverReadOnlyHint,
-                      style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  if (!canEdit) ...[
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.lock_outline,
+                          size: 14,
+                          color: GraphiteColors.secondary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            al.serverReadOnlyHint,
+                            style: GraphiteType.meta(fontSize: 12.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  GraphiteModule(
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _name,
+                          readOnly: !canEdit,
+                          style: GraphiteType.body(color: GraphiteColors.ink),
+                          decoration: InputDecoration(labelText: al.serverName),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _maxClients,
+                          readOnly: !canEdit,
+                          keyboardType: TextInputType.number,
+                          style: GraphiteType.body(
+                            color: GraphiteColors.ink,
+                            tabularDigits: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: al.serverMaxClientsLabel,
+                          ),
+                        ),
+                        if (canEdit) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _password,
+                            obscureText: true,
+                            enabled: !_removePassword,
+                            style: GraphiteType.body(color: GraphiteColors.ink),
+                            decoration: InputDecoration(
+                              labelText: al.serverPasswordLabel,
+                              helperText: al.serverPasswordHelper,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const GraphiteHairline(),
+                          const SizedBox(height: 4),
+                          SwitchListTile(
+                            value: _removePassword,
+                            onChanged: (v) =>
+                                setState(() => _removePassword = v),
+                            title: Text(
+                              al.serverPasswordRemove,
+                              style: GraphiteType.rowLabel(
+                                color: GraphiteColors.ink,
+                              ),
+                            ),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ],
+                      ],
                     ),
                   ),
+                  if (widget.canCreateChannel && !canEdit) ...[
+                    const SizedBox(height: GraphiteSpacing.sectionGap),
+                    GraphitePillButton(
+                      icon: Icons.add_circle_outline,
+                      label: al.menuCreateChannel,
+                      variant: GraphitePillVariant.ghost,
+                      onPressed: () => Navigator.of(
+                        context,
+                      ).pop(const ServerEditResult.createChannel()),
+                    ),
+                  ] else if (widget.canCreateChannel && canEdit) ...[
+                    const SizedBox(height: GraphiteSpacing.sectionGap),
+                    GraphitePillPair(
+                      ghostLabel: al.menuCreateChannel,
+                      ghostIcon: Icons.add_circle_outline,
+                      onGhost: () => Navigator.of(
+                        context,
+                      ).pop(const ServerEditResult.createChannel()),
+                      primaryLabel: al.save,
+                      onPrimary: hasName ? _submit : null,
+                    ),
+                  ] else if (canEdit) ...[
+                    const SizedBox(height: GraphiteSpacing.sectionGap),
+                    GraphitePillPair(
+                      ghostLabel: al.cancel,
+                      onGhost: () => Navigator.of(context).pop(),
+                      primaryLabel: al.save,
+                      onPrimary: hasName ? _submit : null,
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 12),
-            ],
-            TextField(
-              controller: _name,
-              readOnly: !canEdit,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.serverName,
-                labelStyle: const TextStyle(color: Colors.grey),
-              ),
-              onChanged: (_) => setState(() {}),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _maxClients,
-              readOnly: !canEdit,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: al.serverMaxClientsLabel,
-                labelStyle: const TextStyle(color: Colors.grey),
-              ),
-            ),
-            if (canEdit) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _password,
-                obscureText: true,
-                enabled: !_removePassword,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: al.serverPasswordLabel,
-                  labelStyle: const TextStyle(color: Colors.grey),
-                  // The current password is never known client-side, so the
-                  // field starts empty — state what an empty submit does
-                  // (helperText stays visible while typing).
-                  helperText: al.serverPasswordHelper,
-                ),
-              ),
-              SwitchListTile(
-                value: _removePassword,
-                onChanged: (v) => setState(() => _removePassword = v),
-                title: Text(
-                  al.serverPasswordRemove,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
-                ),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ],
-            if (widget.canCreateChannel) ...[
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () => Navigator.of(
-                    context,
-                  ).pop(const ServerEditResult.createChannel()),
-                  icon: const Icon(Icons.add_circle_outline, size: 18),
-                  label: Text(al.menuCreateChannel),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.blueAccent,
-                    side: const BorderSide(color: Color(0xFF2A2A4A)),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            if (canEdit) ...[
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: hasName ? _submit : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blueAccent,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.blueAccent.withValues(
-                      alpha: 0.3,
-                    ),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  child: Text(al.save),
-                ),
-              ),
-            ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

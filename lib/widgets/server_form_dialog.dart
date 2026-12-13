@@ -5,6 +5,8 @@ import '../l10n/generated/app_localizations.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/server.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 class ServerFormDialog extends StatefulWidget {
   final Server? existing;
@@ -73,8 +75,6 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
     super.dispose();
   }
 
-  /// Parse a port field, returning null when empty. Throws [FormatException]
-  /// when the content is not a valid port number in 1..65535.
   int? _parsePort(TextEditingController ctrl) {
     final text = ctrl.text.trim();
     if (text.isEmpty) return null;
@@ -120,8 +120,6 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
       password: _passwordCtrl.text.trim().isEmpty
           ? null
           : _passwordCtrl.text.trim(),
-      // Privilege keys are one-time: submitted on the next connect, cleared
-      // from the saved server once the connection succeeds.
       token: _tokenCtrl.text.trim().isEmpty ? null : _tokenCtrl.text.trim(),
       voicePort: voicePort,
       serverQueryPort: serverQueryPort,
@@ -136,68 +134,60 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
   Widget build(BuildContext context) {
     final al = AppLocalizations.of(context);
     return AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
       title: Text(
         widget.existing != null ? al.editServerTitle : al.addServerTitle,
-        style: const TextStyle(color: Colors.white),
       ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _field(_nameCtrl, al.serverName, Icons.label),
+            _field(_nameCtrl, al.serverName, Icons.label_outline),
             const SizedBox(height: 12),
-            _field(_addressCtrl, al.addressHint, Icons.dns),
+            _field(_addressCtrl, al.addressHint, Icons.dns_outlined),
             const SizedBox(height: 12),
             _buildPortsSection(al),
             const SizedBox(height: 12),
-            _field(_nicknameCtrl, al.nickname, Icons.person),
+            _field(_nicknameCtrl, al.nickname, Icons.person_outline),
             const SizedBox(height: 12),
             _field(_channelCtrl, al.channelOptional, Icons.tag),
             const SizedBox(height: 12),
             _field(
               _passwordCtrl,
               al.passwordOptional,
-              Icons.lock,
+              Icons.lock_outline,
               obscure: true,
             ),
             const SizedBox(height: 12),
-            _field(_tokenCtrl, al.tokenOptional, Icons.vpn_key),
+            _field(_tokenCtrl, al.tokenOptional, Icons.vpn_key_outlined),
           ],
         ),
       ),
       actions: [
-        TextButton(
+        GraphitePillButton.compact(
+          label: al.cancel,
+          variant: GraphitePillVariant.ghost,
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(
-            AppLocalizations.of(context).cancel,
-            style: const TextStyle(color: Colors.grey),
-          ),
         ),
-        ElevatedButton(
+        GraphitePillButton.compact(
+          label: al.save,
+          variant: GraphitePillVariant.primary,
           onPressed: _submit,
-          style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
-          child: Text(AppLocalizations.of(context).save),
         ),
       ],
     );
   }
 
-  /// Expandable "Ports" section: a collapsible header row that reveals the
-  /// TeamSpeak 3 server port inputs when tapped.
   Widget _buildPortsSection(AppLocalizations al) {
     return Column(
       children: [
-        // Header is a read-only field reusing the exact input-field layout so
-        // its height and prefix-icon align with the other text boxes.
         _field(
           _portsHeaderCtrl,
           al.ports,
-          Icons.lan,
+          Icons.lan_outlined,
           readOnly: true,
           suffixIcon: Icon(
             _portsExpanded ? Icons.expand_less : Icons.expand_more,
-            color: Colors.grey,
+            color: GraphiteColors.secondary,
           ),
           onTap: () => setState(() {
             _portsExpanded = !_portsExpanded;
@@ -209,7 +199,7 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
           _field(
             _voicePortCtrl,
             '${al.voicePort} (${ServerPorts.voice})',
-            Icons.mic,
+            Icons.mic_none,
             number: true,
           ),
           const SizedBox(height: 12),
@@ -223,7 +213,7 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
           _field(
             _fileTransferPortCtrl,
             '${al.fileTransferPort} (${ServerPorts.fileTransfer})',
-            Icons.folder_open,
+            Icons.folder_open_outlined,
             number: true,
           ),
           const SizedBox(height: 12),
@@ -239,7 +229,10 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
               alignment: Alignment.centerLeft,
               child: Text(
                 _portError!,
-                style: const TextStyle(color: Colors.red, fontSize: 12),
+                style: GraphiteType.meta(
+                  color: GraphiteColors.ink,
+                  fontSize: 12.5,
+                ),
               ),
             ),
           ],
@@ -264,25 +257,20 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
       readOnly: readOnly,
       onTap: onTap,
       keyboardType: number ? TextInputType.number : null,
-      style: const TextStyle(color: Colors.white, fontSize: 14),
+      style: GraphiteType.body(color: GraphiteColors.ink, fontSize: 14.5),
       decoration: InputDecoration(
         hintText: hint,
-        // Keep the hint on a single line so every field renders at the same
-        // height even when the hint text is long (e.g. the port fields).
         hintMaxLines: 1,
-        hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
-        prefixIcon: Icon(icon, color: Colors.grey, size: 18),
-        suffixIcon: suffixIcon,
-        filled: true,
-        fillColor: const Color(0xFF16213E),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide.none,
+        hintStyle: GraphiteType.meta(
+          color: GraphiteColors.secondary,
+          fontSize: 13.5,
         ),
+        prefixIcon: Icon(icon, color: GraphiteColors.secondary, size: 18),
+        suffixIcon: suffixIcon,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 10,
+          horizontal: 14,
+          vertical: 12,
         ),
       ),
     );

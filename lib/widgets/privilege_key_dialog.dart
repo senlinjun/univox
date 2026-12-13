@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 
 /// Privilege-key prompt shown when the server announced
-/// `ask_for_privilegekey` (typically on the very first login, when the
-/// server admin hands out a token). Dark-themed to match the other dialogs
-/// (e.g. the channel-password prompt). Returns the entered key, or null
-/// when the user cancelled.
+/// `ask_for_privilegekey`. Returns the entered key, or null when cancelled.
 Future<String?> showPrivilegeKeyDialog(BuildContext context) {
   return showDialog<String>(
     context: context,
@@ -14,8 +13,6 @@ Future<String?> showPrivilegeKeyDialog(BuildContext context) {
   );
 }
 
-/// Owns its [TextEditingController] so the controller outlives the dialog's
-/// exit transition (see [showChannelPasswordDialog] for the full rationale).
 class _PrivilegeKeyDialog extends StatefulWidget {
   const _PrivilegeKeyDialog();
 
@@ -42,42 +39,36 @@ class _PrivilegeKeyDialogState extends State<_PrivilegeKeyDialog> {
   Widget build(BuildContext context) {
     final al = AppLocalizations.of(context);
     return AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
-      title: Text(
-        al.privilegeKeyTitle,
-        style: const TextStyle(color: Colors.white, fontSize: 18),
-      ),
+      title: Text(al.privilegeKeyTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             al.privilegeKeyBody,
-            style: const TextStyle(color: Colors.grey, fontSize: 13),
+            style: GraphiteType.body(color: GraphiteColors.secondary),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _controller,
             autofocus: true,
-            // Keys are copy-pasted strings; keep them readable.
             obscureText: false,
-            style: const TextStyle(color: Colors.white),
-            decoration: InputDecoration(
-              hintText: al.privilegeKeyHint,
-              hintStyle: const TextStyle(color: Colors.grey),
-            ),
+            style: GraphiteType.body(color: GraphiteColors.ink),
+            decoration: InputDecoration(hintText: al.privilegeKeyHint),
             onSubmitted: (text) => Navigator.of(context).pop(text),
           ),
         ],
       ),
       actions: [
-        TextButton(
+        GraphitePillButton.compact(
+          label: al.cancel,
+          variant: GraphitePillVariant.ghost,
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(al.cancel, style: const TextStyle(color: Colors.grey)),
         ),
-        TextButton(
+        GraphitePillButton.compact(
+          label: al.ok,
+          variant: GraphitePillVariant.primary,
           onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: Text(al.ok, style: const TextStyle(color: Colors.blueAccent)),
         ),
       ],
     );

@@ -15,18 +15,20 @@ import '../models/privilege.dart';
 import '../models/recording_settings.dart';
 import '../models/server_info.dart';
 import '../models/ts_state.dart';
+import '../screens/file_manager_screen.dart';
 import '../services/avatar_cache.dart';
 import '../services/avatar_upload.dart';
 import '../services/foreground_service.dart';
 import '../services/recording_service.dart';
 import '../services/ts_ffi.dart';
+import '../theme/graphite_query_tokens.dart';
+import '../theme/graphite_query_widgets.dart';
 import '../widgets/channel_edit_screen.dart';
+import '../widgets/channel_menu.dart';
 import '../widgets/channel_password_dialog.dart';
 import '../widgets/channel_tree.dart';
 import '../widgets/chat_panel.dart';
 import '../widgets/connection_bar.dart';
-import '../screens/file_manager_screen.dart';
-import '../widgets/channel_menu.dart';
 import '../widgets/position_edit_screen.dart';
 import '../widgets/privilege_key_dialog.dart';
 import '../widgets/server_edit_screen.dart';
@@ -119,9 +121,9 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
         .usePrivilegeKey(token);
     if (!mounted) return;
     if (error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error), backgroundColor: Colors.red),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
       return;
     }
     var granted = false;
@@ -140,7 +142,6 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
         content: Text(
           granted ? al.privilegeKeyGranted : al.privilegeKeyNoEffect,
         ),
-        backgroundColor: granted ? Colors.green : Colors.orange,
       ),
     );
   }
@@ -258,32 +259,85 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     });
     final connNotifier = ref.read(tsConnectionProvider.notifier);
 
+    final ownChannelId =
+        conn.clients
+            .where((c) => c.id == conn.ownClientId)
+            .firstOrNull
+            ?.channelId ??
+        conn.selectedChannelId;
+    final currentChannelName =
+        conn.channels.where((c) => c.id == ownChannelId).firstOrNull?.name ??
+        '';
+
     return Scaffold(
       // bottom: false — the bottom controls bar extends into the gesture-nav
       // inset itself (see _buildControls), the body must not pad it away.
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            ConnectionBar(
-              serverName: conn.serverName,
-              connected: conn.connected,
-              onDisconnect: () {
-                connNotifier.disconnect();
-              },
-              onShowGuide: _showGuide,
+      body: Column(
+        children: [
+          ConnectionBar(
+            serverName: conn.serverName,
+            connected: conn.connected,
+            onDisconnect: () {
+              connNotifier.disconnect();
+            },
+            onShowGuide: _showGuide,
+            onServerMenu: _onServerMenu,
+          ),
+          if (conn.connected && currentChannelName.isNotEmpty)
+            _buildEditorialHeader(conn, currentChannelName),
+          Expanded(
+            child: conn.connecting
+                ? const Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: GraphiteColors.ink,
+                    ),
+                  )
+                : _buildLeftPanel(conn, connNotifier),
+          ),
+          _buildChatBar(conn),
+          _buildControls(conn, connNotifier),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEditorialHeader(TsConnectionState conn, String channelName) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        GraphiteSpacing.margin,
+        12,
+        GraphiteSpacing.margin,
+        10,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '${AppLocalizations.of(context).channels} ',
+                    style: GraphiteType.threadTitle(fontSize: 22),
+                  ),
+                  TextSpan(
+                    text: channelName,
+                    style: GraphiteType.accentSerif(fontSize: 25),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            Expanded(
-              child: conn.connecting
-                  ? const Center(
-                      child: CircularProgressIndicator(color: Colors.blue),
-                    )
-                  : _buildLeftPanel(conn, connNotifier),
-            ),
-            _buildChatBar(conn),
-            _buildControls(conn, connNotifier),
-          ],
-        ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            '${conn.channels.length} · ${conn.clients.length}',
+            style: GraphiteType.monoIndex(),
+          ),
+        ],
       ),
     );
   }
@@ -305,13 +359,15 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
               : al.pokeNotificationBody(poke.from, poke.message),
         ),
         actions: [
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.pokeBack,
+            variant: GraphitePillVariant.ghost,
             onPressed: () => Navigator.of(ctx).pop('back'),
-            child: Text(al.pokeBack),
           ),
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.ok,
+            variant: GraphitePillVariant.primary,
             onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(al.ok),
           ),
         ],
       ),
@@ -389,7 +445,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     }
   }
 
-  /// The channel's siblings in server display order (TS3 linked-list order).
+  /// The channel's siblings in server display order.
   List<TsChannel> _channelSiblings(TsChannel channel) {
     final conn = ref.read(tsConnectionProvider);
     return TsChannel.resolveOrder(
@@ -398,11 +454,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     );
   }
 
-  /// Moves a channel one slot among its siblings. TS3 orders siblings as a
-  /// linked list (each channel stores the id it comes after), so a move
-  /// rewrites two entries: the moved channel points past its neighbor and
-  /// the neighbor takes the moved channel's old predecessor. Both edits run
-  /// sequentially with their own receipt; the result is reported once.
+  /// Moves a channel one slot among its siblings (linked-list predecessor swap).
   Future<void> _moveChannel(TsChannel channel, {required bool up}) async {
     final siblings = _channelSiblings(channel);
     final idx = siblings.indexWhere((c) => c.id == channel.id);
@@ -551,39 +603,34 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: Text(
-          al.deleteChannelTitle,
-          style: const TextStyle(color: Colors.white, fontSize: 18),
-        ),
+        title: Text(al.deleteChannelTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               al.deleteChannelBody(channel.name),
-              style: const TextStyle(color: Colors.white70, fontSize: 14),
+              style: GraphiteType.body(color: GraphiteColors.secondary),
             ),
             if (occupied) ...[
               const SizedBox(height: 8),
               Text(
                 al.deleteChannelOccupied(channel.clientCount),
-                style: const TextStyle(color: Colors.amber, fontSize: 13),
+                style: GraphiteType.body(color: GraphiteColors.ink),
               ),
             ],
           ],
         ),
         actions: [
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.cancel,
+            variant: GraphitePillVariant.ghost,
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(al.cancel, style: const TextStyle(color: Colors.grey)),
           ),
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.delete,
+            variant: GraphitePillVariant.primary,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(
-              al.delete,
-              style: const TextStyle(color: Colors.redAccent),
-            ),
           ),
         ],
       ),
@@ -645,14 +692,13 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     _reportOp(error, AppLocalizations.of(context).moveSucceeded);
   }
 
-  /// Green/red receipt SnackBar for the channel-management operations
+  /// Receipt SnackBar for the channel-management operations
   /// (mirrors the client sheet's perm-op reporting).
   void _reportOp(String? error, String okLabel) {
     final al = AppLocalizations.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(error == null ? okLabel : al.permOpFailed(error)),
-        backgroundColor: error == null ? null : Colors.red.shade900,
         duration: const Duration(seconds: 3),
       ),
     );
@@ -662,88 +708,96 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     TsConnectionState conn,
     TsConnectionNotifier notifier,
   ) {
-    return Container(
-      // Transparent root so the app-wide custom background shows through
-      // behind the channel tree and the user list; the section headers above
-      // and below stay opaque as visual anchors.
-      child: Column(
-        children: [
-          Container(
-            key: _treeKey,
-            padding: const EdgeInsets.all(8),
-            color: const Color(0xFF16213E),
-            width: double.infinity,
-            child: Text(
-              AppLocalizations.of(context).channels,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: GraphiteModule(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            Container(
+              key: _treeKey,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              width: double.infinity,
+              child: Row(
+                children: [
+                  const GraphiteAsterisk(size: 14),
+                  const SizedBox(width: 8),
+                  Text(
+                    AppLocalizations.of(context).channels,
+                    style: GraphiteType.moduleHead(),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${conn.clients.length}',
+                    style: GraphiteType.monoIndex(),
+                  ),
+                ],
               ),
             ),
-          ),
-          Expanded(
-            // Material between the colored container and the tiles: ListTile
-            // paints background and ink on the nearest Material — with only
-            // the ColoredBox ancestor above, Flutter throws "ListTile
-            // background color or ink splashes may be invisible" on every
-            // rebuild.
-            child: Material(
-              key: _treeBodyKey,
-              type: MaterialType.transparency,
-              child: ChannelTree(
-                channels: conn.channels,
-                // Every client on the server is nested under its channel, so
-                // members of other channels are directly tappable.
-                clients: conn.clients,
-                selectedChannelId: conn.selectedChannelId,
-                // Our own talk power decides whether a channel's
-                // needed-talk-power bars us from speaking there.
-                ownTalkPower:
-                    conn.clients
-                        .where((c) => c.id == conn.ownClientId)
-                        .firstOrNull
-                        ?.talkPower ??
-                    0,
-                // Fixed gestures: short tap joins, long press / right-click
-                // opens the menu, drag moves the channel (see onChannelDrop).
-                onChannelTap: _onChannelTap,
-                onChannelMenu: _onChannelMenu,
-                // Open-lock hint for channels whose password is already
-                // cached for this session.
-                sessionPasswordKnown: (channelId) =>
-                    ref
-                        .read(tsConnectionProvider.notifier)
-                        .channelPassword(channelId) !=
-                    null,
-                // Server groups for the privileged-identity badges; empty
-                // while the group list is unavailable.
-                serverGroups: _serverGroups,
-                // TS3-style server root node; tapping / long-pressing /
-                // right-clicking it always pops the server menu (edit
-                // server / create channel), no permission gating.
-                serverName: conn.serverName,
-                onServerMenu: _onServerMenu,
-                // Long-press drag: re-parent / re-order the dragged channel.
-                onChannelDrop: _onChannelDrop,
-                // Long-press drag of a user row: move them into the target
-                // channel (dropping our own row joins it instead).
-                ownClientId: conn.ownClientId,
-                onClientDrop: _onClientDrop,
-                // Tapping yourself opens the same voice settings as
-                // long-pressing the mic; tapping others opens their
-                // per-client volume + poke sheet.
-                onClientTap: (clientId) {
-                  if (clientId == conn.ownClientId) {
-                    _showVoiceSettings(notifier);
-                  } else {
-                    _showClientVolume(clientId);
-                  }
-                },
+            const GraphiteHairline(),
+            Expanded(
+              // Material between the module container and the tiles: ListTile
+              // paints background and ink on the nearest Material — with only
+              // a Container ancestor above, Flutter throws "ListTile
+              // background color or ink splashes may be invisible" on every
+              // rebuild.
+              child: Material(
+                key: _treeBodyKey,
+                type: MaterialType.transparency,
+                child: ChannelTree(
+                  channels: conn.channels,
+                  // Every client on the server is nested under its channel, so
+                  // members of other channels are directly tappable.
+                  clients: conn.clients,
+                  selectedChannelId: conn.selectedChannelId,
+                  // Our own talk power decides whether a channel's
+                  // needed-talk-power bars us from speaking there.
+                  ownTalkPower:
+                      conn.clients
+                          .where((c) => c.id == conn.ownClientId)
+                          .firstOrNull
+                          ?.talkPower ??
+                      0,
+                  // Fixed gestures: short tap joins, long press / right-click
+                  // opens the menu, drag moves the channel (see onChannelDrop).
+                  onChannelTap: _onChannelTap,
+                  onChannelMenu: _onChannelMenu,
+                  // Open-lock hint for channels whose password is already
+                  // cached for this session.
+                  sessionPasswordKnown: (channelId) =>
+                      ref
+                          .read(tsConnectionProvider.notifier)
+                          .channelPassword(channelId) !=
+                      null,
+                  // Server groups for the privileged-identity badges; empty
+                  // while the group list is unavailable.
+                  serverGroups: _serverGroups,
+                  // TS3-style server root node; tapping / long-pressing /
+                  // right-clicking it always pops the server menu (edit
+                  // server / create channel), no permission gating.
+                  serverName: conn.serverName,
+                  onServerMenu: _onServerMenu,
+                  // Long-press drag: re-parent / re-order the dragged channel.
+                  onChannelDrop: _onChannelDrop,
+                  // Long-press drag of a user row: move them into the target
+                  // channel (dropping our own row joins it instead).
+                  ownClientId: conn.ownClientId,
+                  onClientDrop: _onClientDrop,
+                  // Tapping yourself opens the same voice settings as
+                  // long-pressing the mic; tapping others opens their
+                  // per-client volume + poke sheet.
+                  onClientTap: (clientId) {
+                    if (clientId == conn.ownClientId) {
+                      _showVoiceSettings(notifier);
+                    } else {
+                      _showClientVolume(clientId);
+                    }
+                  },
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -762,19 +816,16 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: Text(
-          AppLocalizations.of(ctx).keepAliveTitle,
-          style: const TextStyle(color: Colors.white),
-        ),
+        title: Text(AppLocalizations.of(ctx).keepAliveTitle),
         content: Text(
           AppLocalizations.of(ctx).keepAliveBody,
-          style: const TextStyle(color: Colors.white70),
+          style: GraphiteType.body(color: GraphiteColors.secondary),
         ),
         actions: [
-          TextButton(
+          GraphitePillButton.compact(
+            label: AppLocalizations.of(ctx).gotIt,
+            variant: GraphitePillVariant.primary,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(AppLocalizations.of(ctx).gotIt),
           ),
         ],
       ),
@@ -859,9 +910,11 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       showDialog(
         context: context,
         builder: (_) => Dialog(
-          backgroundColor: const Color(0xFF12122A),
+          backgroundColor: GraphiteColors.module,
+          elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(GraphiteRadii.module),
+            side: const BorderSide(color: GraphiteColors.hairline),
           ),
           constraints: const BoxConstraints(maxWidth: 480, maxHeight: 640),
           child: sheet,
@@ -876,9 +929,12 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       // capped at ~9/16 of the screen and the bottom buttons overflow (and
       // become unresponsive, since hit testing stops at the clipped bounds).
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       // SafeArea keeps the last buttons clear of the gesture-nav inset.
       builder: (ctx) => SafeArea(child: sheet),
@@ -897,9 +953,12 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.canvas,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) => SizedBox(
         height: MediaQuery.of(context).size.height * 0.75,
@@ -949,59 +1008,55 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
         ? '${lastMsg.fromClient}: ${lastMsg.message}'
         : '$prefix · ${lastMsg.fromClient}: ${lastMsg.message}';
 
-    return GestureDetector(
-      key: _chatKey,
-      onTap: _openChat,
-      child: Container(
-        height: 36,
-        // Translucent so a custom background tints through (same for the
-        // other bars on this screen).
-        color: const Color(0xD916213E),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: GraphiteModule(
+        onTap: _openChat,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
+          key: _chatKey,
           children: [
-            const Icon(Icons.chat_bubble_outline, color: Colors.grey, size: 16),
+            const Icon(
+              Icons.chat_bubble_outline_rounded,
+              color: GraphiteColors.secondary,
+              size: 16,
+            ),
             const SizedBox(width: 8),
             Text(
               AppLocalizations.of(context).chat,
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
+              style: GraphiteType.rowLabel(color: GraphiteColors.ink),
             ),
             // The preview must sit flush against the right edge: an Expanded
             // right-aligned Text does that in both the short (text hugs the
-            // right) and the long (ellipsis at the right) case. Spacer +
-            // Flexible would split the free space 50/50 and let unused space
-            // pile up at the row's end, drifting the cluster leftwards.
+            // right) and the long (ellipsis at the right) case.
             if (preview != null)
               Expanded(
-                child: Text(
-                  preview,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: Color(0xFF555577),
-                    fontSize: 11,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10),
+                  child: Text(
+                    preview,
+                    textAlign: TextAlign.right,
+                    style: GraphiteType.meta(
+                      color: GraphiteColors.secondary,
+                      fontSize: 12.5,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
                   ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
                 ),
               )
             else
               const Spacer(),
             if (unread > 0) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: Colors.blue,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '$unread',
-                  style: const TextStyle(color: Colors.white, fontSize: 10),
-                ),
-              ),
+              const SizedBox(width: 8),
+              GraphiteChip.status(label: '$unread', dotTeal: true),
             ],
-            const SizedBox(width: 4),
-            const Icon(Icons.keyboard_arrow_up, color: Colors.grey, size: 18),
+            const SizedBox(width: 6),
+            const Icon(
+              Icons.keyboard_arrow_up_rounded,
+              color: GraphiteColors.secondary,
+              size: 18,
+            ),
           ],
         ),
       ),
@@ -1009,125 +1064,155 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
   }
 
   Widget _buildControls(TsConnectionState conn, TsConnectionNotifier notifier) {
-    // Mic color: red=muted, green=on-idle, blue=speaking/PTT-active
-    Color micColor;
-    if (conn.inputMuted) {
-      micColor = Colors.red;
-    } else if (conn.pttMode) {
-      micColor = conn.pttPressed ? Colors.blue : Colors.green;
-    } else {
-      micColor = conn.voiceActive ? Colors.blue : Colors.green;
-    }
+    final isSpeaking = conn.pttMode ? conn.pttPressed : conn.voiceActive;
+    final al = AppLocalizations.of(context);
 
-    // Translucent so a custom background tints through. The bar itself
-    // extends into the gesture-nav inset (the body SafeArea no longer pads
-    // the bottom); the controls row stays above the inset.
-    return ColoredBox(
-      color: const Color(0xD916213E),
-      child: SafeArea(
-        top: false,
-        child: Container(
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              // --- Mic icon (tap mute, long-press settings) ---
-              GestureDetector(
-                key: _micKey,
-                onTap: () => notifier.toggleInputMute(),
-                onLongPress: () => _showVoiceSettings(notifier),
-                onSecondaryTapUp: (_) => _showVoiceSettings(notifier),
-                child: Icon(Icons.mic, color: micColor, size: 28),
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          GraphiteSpacing.margin,
+          10,
+          GraphiteSpacing.margin,
+          12,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final narrowPtt = conn.pttMode && constraints.maxWidth < 360;
+            final keySize = narrowPtt ? 40.0 : 44.0;
+            final pttWidth = narrowPtt ? 64.0 : 78.0;
+            final gap = narrowPtt ? 10.0 : (conn.pttMode ? 14.0 : 20.0);
+
+            final Color micColor;
+            if (conn.inputMuted) {
+              micColor = GraphiteColors.tertiary;
+            } else if (isSpeaking) {
+              micColor = GraphiteColors.teal;
+            } else {
+              micColor = GraphiteColors.ink;
+            }
+
+            return GraphiteFloatingDock(
+              padding: EdgeInsets.symmetric(
+                horizontal: narrowPtt ? 12 : 18,
+                vertical: 7,
               ),
-              const SizedBox(width: 24),
-              // --- Recording menu (continuous record + backtrack save) ---
-              ListenableBuilder(
-                listenable: RecordingService.instance,
-                builder: (ctx, _) {
-                  final active = RecordingService.instance.recording;
-                  return Tooltip(
-                    message: AppLocalizations.of(ctx).recordingTitle,
-                    child: GestureDetector(
-                      key: _recordKey,
-                      onTap: _showRecordingSheet,
-                      child: Icon(
-                        Icons.fiber_manual_record,
-                        color: active ? Colors.red : Colors.grey,
-                        size: 28,
-                      ),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(width: 24),
-              // --- Away toggle ---
-              Tooltip(
-                message: conn.away
-                    ? AppLocalizations.of(context).awayDisable
-                    : AppLocalizations.of(context).awayEnable,
-                child: GestureDetector(
-                  onTap: () => notifier.toggleAway(),
-                  child: Icon(
-                    Icons.access_time,
-                    color: conn.away ? Colors.amber : Colors.grey,
-                    size: 28,
-                  ),
+              children: [
+                // --- Mic icon (tap mute, long-press settings) ---
+                GraphiteDockButton(
+                  key: _micKey,
+                  icon: conn.inputMuted
+                      ? Icons.mic_off_rounded
+                      : Icons.mic_rounded,
+                  color: micColor,
+                  showDot: !conn.inputMuted && isSpeaking,
+                  dotColor: GraphiteColors.teal,
+                  size: keySize,
+                  iconSize: 20,
+                  onTap: () => notifier.toggleInputMute(),
+                  onLongPress: () => _showVoiceSettings(notifier),
+                  onSecondaryTapUp: (_) => _showVoiceSettings(notifier),
                 ),
-              ),
-              // --- PTT button (only in PTT mode) ---
-              if (conn.pttMode) ...[
-                const SizedBox(width: 24),
-
-                IgnorePointer(
-                  ignoring: conn.inputMuted,
-                  child: Listener(
-                    onPointerDown: (_) => notifier.setPttPressed(true),
-                    onPointerUp: (_) => notifier.setPttPressed(false),
-                    onPointerCancel: (_) => notifier.setPttPressed(false),
-                    child: Container(
-                      width: 64,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: conn.pttPressed
-                            ? const Color(0xFF4444AA)
-                            : const Color(0xFF2A2A4A),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: const Color(0xFF888888),
-                          // color: conn.pttPressed
-                          //     ? Colors.lightGreenAccent
-                          //     : const Color(0xFF888888),
-                          width: 2,
-                        ),
-                      ),
-                      child: const Center(
-                        child: Text(
-                          'PTT',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
+                SizedBox(width: gap),
+                // --- Recording menu (continuous record + backtrack save) ---
+                ListenableBuilder(
+                  listenable: RecordingService.instance,
+                  builder: (ctx, _) {
+                    final active = RecordingService.instance.recording;
+                    return GraphiteDockButton(
+                      key: _recordKey,
+                      icon: Icons.fiber_manual_record_rounded,
+                      color: active
+                          ? GraphiteColors.ink
+                          : GraphiteColors.secondary,
+                      showDot: active,
+                      dotColor: GraphiteColors.ink,
+                      size: keySize,
+                      iconSize: 19,
+                      tooltip: AppLocalizations.of(ctx).recordingTitle,
+                      onTap: _showRecordingSheet,
+                    );
+                  },
+                ),
+                SizedBox(width: gap),
+                // --- Away toggle ---
+                GraphiteDockButton(
+                  icon: Icons.access_time_rounded,
+                  color: conn.away
+                      ? GraphiteColors.ink
+                      : GraphiteColors.secondary,
+                  showDot: conn.away,
+                  dotColor: GraphiteColors.ink,
+                  size: keySize,
+                  iconSize: 20,
+                  tooltip: conn.away ? al.awayDisable : al.awayEnable,
+                  onTap: () => notifier.toggleAway(),
+                ),
+                // --- PTT button (only in PTT mode) ---
+                if (conn.pttMode) ...[
+                  SizedBox(width: gap),
+                  IgnorePointer(
+                    ignoring: conn.inputMuted,
+                    child: Listener(
+                      onPointerDown: (_) => notifier.setPttPressed(true),
+                      onPointerUp: (_) => notifier.setPttPressed(false),
+                      onPointerCancel: (_) => notifier.setPttPressed(false),
+                      child: Container(
+                        width: pttWidth,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: conn.inputMuted
+                              ? Colors.transparent
+                              : (conn.pttPressed
+                                    ? GraphiteColors.teal
+                                    : Colors.transparent),
+                          borderRadius: BorderRadius.circular(
+                            GraphiteRadii.pill,
+                          ),
+                          border: Border.all(
+                            color: conn.inputMuted
+                                ? GraphiteColors.hairline
+                                : (conn.pttPressed
+                                      ? GraphiteColors.teal
+                                      : GraphiteColors.outline),
+                            width: 1,
                           ),
                         ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          'PTT',
+                          style: !conn.inputMuted && conn.pttPressed
+                              ? GraphiteType.primaryPill(fontSize: 14)
+                              : GraphiteType.ghostPill(
+                                  fontSize: 14,
+                                  color: conn.inputMuted
+                                      ? GraphiteColors.tertiary
+                                      : GraphiteColors.ink,
+                                ),
+                        ),
                       ),
                     ),
                   ),
+                ],
+                SizedBox(width: gap),
+                // --- Speaker icon (toggle output mute) ---
+                GraphiteDockButton(
+                  key: _speakerKey,
+                  icon: conn.outputMuted
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_up_rounded,
+                  color: conn.outputMuted
+                      ? GraphiteColors.tertiary
+                      : GraphiteColors.ink,
+                  showDot: !conn.outputMuted,
+                  dotColor: GraphiteColors.ink,
+                  size: keySize,
+                  iconSize: 20,
+                  onTap: () => notifier.toggleOutputMute(),
                 ),
               ],
-              const SizedBox(width: 24),
-              // --- Speaker icon (toggle output mute) ---
-              GestureDetector(
-                key: _speakerKey,
-                onTap: () => notifier.toggleOutputMute(),
-                child: Icon(
-                  Icons.volume_up,
-                  color: conn.outputMuted ? Colors.red : Colors.green,
-                  size: 28,
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
@@ -1139,9 +1224,12 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       // The panel is taller than the default ~9/16 sheet cap on small
       // screens — with this the content scrolls instead of overflowing.
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) {
         // The modal route lives outside this screen's rebuild tree, so the
@@ -1150,15 +1238,18 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
         return SafeArea(
           child: SingleChildScrollView(
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
               child: Consumer(
                 builder: (ctx, ref, _) {
                   final live = ref.watch(tsConnectionProvider);
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      const GraphiteSheetHandle(),
                       _AvatarSection(conn: live, notifier: notifier),
-                      const Divider(color: Colors.white12, height: 24),
+                      const SizedBox(height: 16),
+                      const GraphiteHairline(),
+                      const SizedBox(height: 16),
                       VoiceSettingsPanel(conn: live, notifier: notifier),
                     ],
                   );
@@ -1182,50 +1273,49 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final status = RecordingService.instance.status();
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) {
         return SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const GraphiteSheetHandle(),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                 child: Row(
                   children: [
-                    Text(
-                      al.recordingTitle,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    Text(al.recordingTitle, style: GraphiteType.moduleHead()),
                     const Spacer(),
                     if (status.recording)
-                      Text(
-                        '${al.recordingLive} ${_fmtClock(status.recordingSecs)}',
-                        style: const TextStyle(color: Colors.red, fontSize: 13),
+                      GraphiteChip.status(
+                        label:
+                            '${al.recordingLive} ${_fmtClock(status.recordingSecs)}',
+                        dotTeal: true,
                       )
                     else if (status.hold)
-                      Text(
-                        '${al.recordingStopped} ${_fmtClock(status.recordingSecs)}',
-                        style: const TextStyle(
-                          color: Colors.orange,
-                          fontSize: 13,
-                        ),
+                      GraphiteChip.status(
+                        label:
+                            '${al.recordingStopped} ${_fmtClock(status.recordingSecs)}',
                       ),
                   ],
                 ),
               ),
+              const GraphiteHairline(),
               if (status.recording)
                 ListTile(
-                  leading: const Icon(Icons.stop, color: Colors.red),
+                  leading: const Icon(
+                    Icons.stop_rounded,
+                    color: GraphiteColors.ink,
+                  ),
                   title: Text(
                     al.recordingStop,
-                    style: const TextStyle(color: Colors.white),
+                    style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                   ),
                   onTap: () {
                     Navigator.of(ctx).pop();
@@ -1238,12 +1328,12 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                 // opens with the last N minutes), or from the current moment.
                 ListTile(
                   leading: const Icon(
-                    Icons.fiber_manual_record,
-                    color: Colors.green,
+                    Icons.fiber_manual_record_rounded,
+                    color: GraphiteColors.ink,
                   ),
                   title: Text(
                     al.recordingStartWithBacktrack(minutes),
-                    style: const TextStyle(color: Colors.white),
+                    style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                   ),
                   enabled: status.availableSecs > 0,
                   onTap: () {
@@ -1253,12 +1343,12 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                 ),
                 ListTile(
                   leading: const Icon(
-                    Icons.fiber_manual_record,
-                    color: Colors.blue,
+                    Icons.fiber_manual_record_rounded,
+                    color: GraphiteColors.ink,
                   ),
                   title: Text(
                     al.recordingStart,
-                    style: const TextStyle(color: Colors.white),
+                    style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                   ),
                   onTap: () {
                     Navigator.of(ctx).pop();
@@ -1267,10 +1357,13 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                 ),
               ],
               ListTile(
-                leading: const Icon(Icons.history, color: Colors.blue),
+                leading: const Icon(
+                  Icons.history_rounded,
+                  color: GraphiteColors.secondary,
+                ),
                 title: Text(
                   al.recordingSaveReplay(minutes),
-                  style: const TextStyle(color: Colors.white),
+                  style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                 ),
                 enabled: status.availableSecs > 0,
                 onTap: () {
@@ -1280,10 +1373,13 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
               ),
               if (status.hold) ...[
                 ListTile(
-                  leading: const Icon(Icons.save, color: Colors.orange),
+                  leading: const Icon(
+                    Icons.save_outlined,
+                    color: GraphiteColors.ink,
+                  ),
                   title: Text(
                     al.recordingSave,
-                    style: const TextStyle(color: Colors.white),
+                    style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                   ),
                   onTap: () {
                     Navigator.of(ctx).pop();
@@ -1291,10 +1387,13 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.delete_outline, color: Colors.red),
+                  leading: const Icon(
+                    Icons.delete_outline,
+                    color: GraphiteColors.secondary,
+                  ),
                   title: Text(
                     al.recordingDiscard,
-                    style: const TextStyle(color: Colors.white),
+                    style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                   ),
                   onTap: () {
                     Navigator.of(ctx).pop();
@@ -1317,12 +1416,9 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final al = AppLocalizations.of(context);
     final status = RecordingService.instance.status();
     if (whole && status.recordingSecs <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(al.recordingNothing),
-          backgroundColor: Colors.orange,
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(al.recordingNothing)));
       return;
     }
     var selection = 0; // 0 = mixed, 1 = separate per-user files
@@ -1330,11 +1426,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        title: Text(
-          al.recordingSaveTitle,
-          style: const TextStyle(color: Colors.white),
-        ),
+        title: Text(al.recordingSaveTitle),
         content: StatefulBuilder(
           builder: (ctx, setDialogState) => RadioGroup<int>(
             groupValue: selection,
@@ -1344,23 +1436,25 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
               children: [
                 RadioListTile<int>(
                   value: 0,
+                  activeColor: GraphiteColors.ink,
                   title: Text(
                     al.recordingSaveMixed,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                   ),
                 ),
                 RadioListTile<int>(
                   value: 1,
+                  activeColor: GraphiteColors.ink,
                   title: Text(
                     al.recordingSaveSeparate(names.length),
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                   ),
                   subtitle: names.isEmpty
                       ? null
                       : Text(
                           names.join(', '),
-                          style: const TextStyle(
-                            color: Colors.grey,
+                          style: GraphiteType.meta(
+                            color: GraphiteColors.secondary,
                             fontSize: 12,
                           ),
                           maxLines: 2,
@@ -1372,13 +1466,15 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
           ),
         ),
         actions: [
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.cancel,
+            variant: GraphitePillVariant.ghost,
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(al.cancel),
           ),
-          TextButton(
+          GraphitePillButton.compact(
+            label: al.save,
+            variant: GraphitePillVariant.primary,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(al.save),
           ),
         ],
       ),
@@ -1402,19 +1498,13 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       if (!mounted) return;
       messenger.clearSnackBars();
       messenger.showSnackBar(
-        SnackBar(
-          content: Text(al.recordingSavedCount(saved.length)),
-          backgroundColor: Colors.green,
-        ),
+        SnackBar(content: Text(al.recordingSavedCount(saved.length))),
       );
     } catch (e) {
       if (!mounted) return;
       messenger.clearSnackBars();
       messenger.showSnackBar(
-        SnackBar(
-          content: Text('${al.recordingSaveFailed}: $e'),
-          backgroundColor: Colors.red,
-        ),
+        SnackBar(content: Text('${al.recordingSaveFailed}: $e')),
       );
     }
   }
@@ -1436,13 +1526,8 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
   }
 }
 
-// ─── Self avatar (upload entry in the tap-yourself sheet) ───────────
+// ─── Avatar upload / clear section (TS3) ────────────────────────────
 
-/// Avatar row shown above the voice settings when tapping yourself: live
-/// preview of the current avatar plus the upload action. The upload
-/// compresses the picked image under the server's avatar size cap and hands
-/// it to the native transfer machinery; the refreshed avatar then shows up
-/// everywhere through the regular avatar-cache round-trip.
 class _AvatarSection extends ConsumerStatefulWidget {
   final TsConnectionState conn;
   final TsConnectionNotifier notifier;
@@ -1508,9 +1593,6 @@ class _AvatarSectionState extends ConsumerState<_AvatarSection> {
     }
   }
 
-  /// Clears the avatar: the announce gets the server's real answer through
-  /// the perm_op receipt; the preview (and the delete button) then
-  /// disappear on their own once the server's echo reaches the poll.
   Future<void> _deleteAvatar() async {
     final conn = ref.read(tsConnectionProvider);
     final uid = conn.clients
@@ -1543,12 +1625,15 @@ class _AvatarSectionState extends ConsumerState<_AvatarSection> {
         .firstOrNull;
     return Row(
       children: [
-        // Same 36 px avatar treatment as the per-client sheet.
         Consumer(
           builder: (context, ref, _) {
             final avatarPath = ref.watch(avatarCacheProvider)[self?.avatarHash];
             if (avatarPath == null) {
-              return const Icon(Icons.person, color: Colors.grey, size: 36);
+              return const Icon(
+                Icons.person,
+                color: GraphiteColors.secondary,
+                size: 36,
+              );
             }
             return ClipOval(
               child: Image.file(
@@ -1566,11 +1651,7 @@ class _AvatarSectionState extends ConsumerState<_AvatarSection> {
         Expanded(
           child: Text(
             self?.nickname ?? '',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
+            style: GraphiteType.rowLabel(color: GraphiteColors.ink),
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -1580,20 +1661,27 @@ class _AvatarSectionState extends ConsumerState<_AvatarSection> {
             child: SizedBox(
               width: 20,
               height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: GraphiteColors.ink,
+              ),
             ),
           ),
-        // Deleting only makes sense while an avatar is actually set.
         if (self?.avatarHash != null)
           IconButton(
             tooltip: al.avatarDelete,
             onPressed: (_uploading || _deleting) ? null : _deleteAvatar,
-            icon: const Icon(Icons.delete_outline, size: 20),
+            icon: const Icon(
+              Icons.delete_outline,
+              size: 20,
+              color: GraphiteColors.secondary,
+            ),
           ),
-        TextButton.icon(
+        GraphitePillButton.compact(
           onPressed: (_uploading || _deleting) ? null : _pickAndUpload,
-          icon: const Icon(Icons.upload, size: 18),
-          label: Text(al.avatarUpload),
+          icon: Icons.upload,
+          label: al.avatarUpload,
+          variant: GraphitePillVariant.ghost,
         ),
       ],
     );
@@ -1663,13 +1751,14 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
     // permission-management buttons are shown at once.
     return SingleChildScrollView(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const GraphiteSheetHandle(),
             Row(
               children: [
-                // The client's avatar when one is set (talking = blue ring);
+                // The client's avatar when one is set (talking = teal ring);
                 // the fallback mic/person icon otherwise.
                 Consumer(
                   builder: (context, ref, _) {
@@ -1678,8 +1767,10 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                     )[c.avatarHash];
                     if (avatarPath == null) {
                       return Icon(
-                        c.isTalking ? Icons.mic : Icons.person,
-                        color: c.isTalking ? Colors.blue : Colors.grey,
+                        c.isTalking ? Icons.mic_rounded : Icons.person_outline,
+                        color: c.isTalking
+                            ? GraphiteColors.teal
+                            : GraphiteColors.secondary,
                         size: 20,
                       );
                     }
@@ -1689,7 +1780,9 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: c.isTalking ? Colors.blue : Colors.transparent,
+                          color: c.isTalking
+                              ? GraphiteColors.teal
+                              : Colors.transparent,
                           width: 2,
                         ),
                       ),
@@ -1708,28 +1801,14 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                 Expanded(
                   child: Text(
                     c.nickname,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: GraphiteType.moduleHead(),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 if (c.isTalking)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.blue.withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      AppLocalizations.of(context).talking,
-                      style: const TextStyle(color: Colors.blue, fontSize: 11),
-                    ),
+                  GraphiteChip.status(
+                    label: AppLocalizations.of(context).talking,
+                    dotTeal: true,
                   ),
               ],
             ),
@@ -1738,7 +1817,7 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
               children: [
                 Text(
                   AppLocalizations.of(context).volume,
-                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  style: GraphiteType.meta(color: GraphiteColors.secondary),
                 ),
                 Expanded(
                   child: Slider(
@@ -1746,7 +1825,6 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                     min: -20.0,
                     max: 20.0,
                     divisions: 80,
-                    activeColor: Colors.blue,
                     onChanged: (v) {
                       setState(() => _volume = v);
                       widget.notifier.setClientVolume(c.id, v);
@@ -1754,10 +1832,13 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                   ),
                 ),
                 SizedBox(
-                  width: 52,
+                  width: 58,
                   child: Text(
                     '${_volume.toStringAsFixed(1)} dB',
-                    style: const TextStyle(color: Colors.grey, fontSize: 11),
+                    textAlign: TextAlign.end,
+                    style: GraphiteType.monoIndex(
+                      color: GraphiteColors.secondary,
+                    ),
                   ),
                 ),
               ],
@@ -1791,7 +1872,7 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
             const SizedBox(height: 20),
             // ── Permission-gated actions (never for ourselves) ──
             if (!isSelf && _hasAnyAction(c)) ...[
-              const Divider(height: 1, color: Color(0xFF2A2A4A)),
+              const GraphiteHairline(),
               const SizedBox(height: 12),
               if (_canShowPoke(c))
                 _actionButton(
@@ -1831,7 +1912,7 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
             ],
             // ── Permission management (never for ourselves) ──
             if (!isSelf && _hasPermActions(c)) ...[
-              const Divider(height: 1, color: Color(0xFF2A2A4A)),
+              const GraphiteHairline(),
               const SizedBox(height: 12),
               _actionButton(
                 context,
@@ -1927,8 +2008,8 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
     action();
   }
 
-  /// Shows the result of a permission operation: green on success, red with
-  /// the server's reason on failure.
+  /// Shows the result of a permission operation: orange on success, magenta
+  /// with the server's reason on failure.
   void _reportPermOp(
     BuildContext context,
     String? error, {
@@ -1938,7 +2019,6 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(error == null ? okLabel : al.permOpFailed(error)),
-        backgroundColor: error == null ? null : Colors.red.shade900,
         duration: const Duration(seconds: 3),
       ),
     );
@@ -1954,14 +2034,11 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
       padding: const EdgeInsets.only(bottom: 8),
       child: SizedBox(
         width: double.infinity,
-        child: OutlinedButton.icon(
+        child: GraphitePillButton.compact(
+          icon: icon,
+          label: label,
+          variant: GraphitePillVariant.ghost,
           onPressed: onPressed,
-          icon: Icon(icon, size: 18),
-          label: Text(label),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: Colors.blueAccent,
-            side: const BorderSide(color: Color(0xFF2A2A4A)),
-          ),
         ),
       ),
     );
@@ -2005,52 +2082,46 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
     }
     final targetId = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 36,
-              height: 4,
-              margin: const EdgeInsets.only(top: 10, bottom: 6),
-              decoration: BoxDecoration(
-                color: Colors.grey.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+            const GraphiteSheetHandle(),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
               child: Row(
                 children: [
                   const Icon(
                     Icons.drive_file_move_outline,
-                    size: 16,
-                    color: Colors.grey,
+                    size: 18,
+                    color: GraphiteColors.ink,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       '${al.menuMoveToChannel} · ${widget.client.nickname}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
+                      style: GraphiteType.moduleHead(),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
               ),
             ),
-            const Divider(height: 1, color: Color(0xFF2A2A4A)),
+            const GraphiteHairline(),
             Flexible(
-              child: ListView.builder(
+              child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: candidates.length,
+                separatorBuilder: (_, __) => const GraphiteHairline(
+                  margin: EdgeInsets.symmetric(horizontal: 20),
+                ),
                 itemBuilder: (ctx, i) {
                   final ch = candidates[i];
                   return ListTile(
@@ -2058,11 +2129,11 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                     leading: const Icon(
                       Icons.tag,
                       size: 16,
-                      color: Colors.grey,
+                      color: GraphiteColors.secondary,
                     ),
                     title: Text(
                       ch.name,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
                       overflow: TextOverflow.ellipsis,
                     ),
                     onTap: () => Navigator.of(ctx).pop(ch.id),
@@ -2190,9 +2261,12 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
@@ -2200,15 +2274,7 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(top: 10, bottom: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.4),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+                const GraphiteSheetHandle(),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 20,
@@ -2216,23 +2282,23 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.groups, size: 16, color: Colors.grey),
+                      const Icon(
+                        Icons.groups,
+                        size: 18,
+                        color: GraphiteColors.ink,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           '${al.menuServerGroups} · ${widget.client.nickname}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
+                          style: GraphiteType.moduleHead(),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const Divider(height: 1, color: Color(0xFF2A2A4A)),
+                const GraphiteHairline(),
                 if (groups.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
@@ -2240,10 +2306,15 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                       children: [
                         Text(
                           al.groupsNotLoaded,
-                          style: const TextStyle(color: Colors.grey),
+                          style: GraphiteType.body(
+                            color: GraphiteColors.secondary,
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
+                        const SizedBox(height: 10),
+                        GraphitePillButton.compact(
+                          label: al.retry,
+                          icon: Icons.refresh,
+                          variant: GraphitePillVariant.primary,
                           onPressed: () {
                             TsNative.refreshGroups();
                             Navigator.of(ctx).pop();
@@ -2254,8 +2325,6 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                               () => _showServerGroupsDialog(context),
                             );
                           },
-                          icon: const Icon(Icons.refresh, size: 18),
-                          label: Text(al.retry),
                         ),
                       ],
                     ),
@@ -2309,9 +2378,8 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                                 },
                           title: Text(
                             g.name,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
+                            style: GraphiteType.rowLabel(
+                              color: GraphiteColors.ink,
                             ),
                           ),
                           secondary: isBusy
@@ -2320,6 +2388,7 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
+                                    color: GraphiteColors.ink,
                                   ),
                                 )
                               : null,
@@ -2336,8 +2405,6 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
     );
   }
 
-  /// "Channel group": radio list of all channel groups + a "clear group"
-  /// entry. Applies to the client's CURRENT channel.
   Future<void> _showChannelGroupsDialog(BuildContext context) async {
     final al = AppLocalizations.of(context);
     final dbid = widget.client.databaseId;
@@ -2355,9 +2422,12 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
 
     await showModalBottomSheet<Object?>(
       context: context,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
@@ -2369,25 +2439,15 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
             if (error == null) {
               current = cgid ?? 0;
               setSheetState(() {});
-              _reportPermOp(context, null, okLabel: al.permOpSucceeded);
-            } else {
-              _reportPermOp(context, error, okLabel: al.permOpSucceeded);
             }
+            _reportPermOp(context, error, okLabel: al.permOpSucceeded);
           }
 
           return SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(top: 10, bottom: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.4),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+                const GraphiteSheetHandle(),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 20,
@@ -2397,25 +2457,21 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                     children: [
                       const Icon(
                         Icons.badge_outlined,
-                        size: 16,
-                        color: Colors.grey,
+                        size: 18,
+                        color: GraphiteColors.ink,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           '${al.menuChannelGroups} · ${widget.client.nickname}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
+                          style: GraphiteType.moduleHead(),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const Divider(height: 1, color: Color(0xFF2A2A4A)),
+                const GraphiteHairline(),
                 if (groups.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
@@ -2423,10 +2479,15 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                       children: [
                         Text(
                           al.groupsNotLoaded,
-                          style: const TextStyle(color: Colors.grey),
+                          style: GraphiteType.body(
+                            color: GraphiteColors.secondary,
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
+                        const SizedBox(height: 10),
+                        GraphitePillButton.compact(
+                          label: al.retry,
+                          icon: Icons.refresh,
+                          variant: GraphitePillVariant.primary,
                           onPressed: () {
                             TsNative.refreshGroups();
                             Navigator.of(ctx).pop();
@@ -2435,8 +2496,6 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                               () => _showChannelGroupsDialog(context),
                             );
                           },
-                          icon: const Icon(Icons.refresh, size: 18),
-                          label: Text(al.retry),
                         ),
                       ],
                     ),
@@ -2451,15 +2510,13 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                         itemCount: groups.length + 1,
                         itemBuilder: (lctx, i) {
                           if (i == 0) {
-                            // "None" — the group is inherited/default, not set.
                             return RadioListTile<int>(
                               dense: true,
                               value: 0,
                               title: Text(
                                 al.channelGroupNone,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 14,
+                                style: GraphiteType.body(
+                                  color: GraphiteColors.secondary,
                                 ),
                               ),
                             );
@@ -2470,9 +2527,8 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                             value: g.id,
                             title: Text(
                               g.name,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
+                              style: GraphiteType.rowLabel(
+                                color: GraphiteColors.ink,
                               ),
                             ),
                           );
@@ -2489,19 +2545,16 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
     );
   }
 
-  /// "Grant / revoke permissions": two scopes —
-  /// - channel permissions (`channelclientaddperm`, applies in the target's
-  ///   current channel),
-  /// - server-wide permissions (`clientaddperm`, applies everywhere).
-  /// Each scope offers presets (talk power, priority speaker, channel
-  /// commander) plus a custom permsid + value entry.
   Future<void> _showGrantPermDialog(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF12122A),
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
       ),
       builder: (ctx) =>
           _GrantPermDialog(client: widget.client, notifier: widget.notifier),
@@ -2526,222 +2579,6 @@ class _PermPreset {
   });
 }
 
-/// Poke-message prompt. Owns its [TextEditingController] so it outlives the
-/// dialog's exit transition ([State.dispose] runs only after the route's widget
-/// tree has stopped rebuilding), preventing "used after being disposed"
-/// crashes during the animated close frames.
-class _PokeDialog extends StatefulWidget {
-  const _PokeDialog();
-
-  @override
-  State<_PokeDialog> createState() => _PokeDialogState();
-}
-
-class _PokeDialogState extends State<_PokeDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    return AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
-      title: Text(
-        al.poke,
-        style: const TextStyle(color: Colors.white, fontSize: 18),
-      ),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        style: const TextStyle(color: Colors.white),
-        decoration: InputDecoration(
-          hintText: al.pokeHint,
-          hintStyle: const TextStyle(color: Colors.grey),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(al.cancel, style: const TextStyle(color: Colors.grey)),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: Text(
-            al.send,
-            style: const TextStyle(color: Colors.blueAccent),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Kick-reason prompt. Pops the trimmed reason (or null when dismissed).
-class _KickDialog extends StatefulWidget {
-  /// The client's nickname for the dialog title.
-  final String nickname;
-  final bool fromServer;
-
-  const _KickDialog({required this.nickname, required this.fromServer});
-
-  @override
-  State<_KickDialog> createState() => _KickDialogState();
-}
-
-class _KickDialogState extends State<_KickDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    final title = widget.fromServer
-        ? al.menuKickFromServer
-        : al.menuKickFromChannel;
-
-    return AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
-      title: Text(
-        '$title · ${widget.nickname}',
-        style: const TextStyle(color: Colors.white, fontSize: 18),
-      ),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        style: const TextStyle(color: Colors.white),
-        decoration: InputDecoration(
-          hintText: al.kickReasonHint,
-          hintStyle: const TextStyle(color: Colors.grey),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(al.cancel, style: const TextStyle(color: Colors.grey)),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: Text(
-            al.startKick,
-            style: const TextStyle(color: Colors.redAccent),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Ban dialog: duration presets + optional reason. Pops a (seconds,
-/// reason) record, or null when dismissed.
-class _BanDialog extends StatefulWidget {
-  final String nickname;
-
-  const _BanDialog({required this.nickname});
-
-  @override
-  State<_BanDialog> createState() => _BanDialogState();
-}
-
-class _BanDialogState extends State<_BanDialog> {
-  late final TextEditingController _controller;
-  int _seconds = 0; // default: permanent
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final al = AppLocalizations.of(context);
-    return AlertDialog(
-      backgroundColor: const Color(0xFF1A1A2E),
-      title: Text(
-        '${al.menuBan} · ${widget.nickname}',
-        style: const TextStyle(color: Colors.white, fontSize: 18),
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          DropdownButtonFormField<int>(
-            initialValue: _seconds,
-            dropdownColor: const Color(0xFF1A1A2E),
-            style: const TextStyle(color: Colors.white),
-            decoration: InputDecoration(
-              labelText: al.banDurationLabel,
-              labelStyle: const TextStyle(color: Colors.grey),
-              enabledBorder: const UnderlineInputBorder(
-                borderSide: BorderSide(color: Color(0xFF2A2A4A)),
-              ),
-            ),
-            items: [
-              DropdownMenuItem(value: 0, child: Text(al.banDurationPermanent)),
-              DropdownMenuItem(value: 3600, child: Text(al.banDuration1h)),
-              DropdownMenuItem(value: 86400, child: Text(al.banDuration1d)),
-              DropdownMenuItem(value: 604800, child: Text(al.banDuration1w)),
-            ],
-            onChanged: (v) => setState(() => _seconds = v ?? 0),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _controller,
-            style: const TextStyle(color: Colors.white),
-            decoration: InputDecoration(
-              hintText: al.banReasonHint,
-              hintStyle: const TextStyle(color: Colors.grey),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(al.cancel, style: const TextStyle(color: Colors.grey)),
-        ),
-        TextButton(
-          onPressed: () =>
-              Navigator.of(context).pop((_seconds, _controller.text.trim())),
-          child: Text(
-            al.startBan,
-            style: const TextStyle(color: Colors.redAccent),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Grant/revoke permissions sheet (channel + server scopes). Owns the
-/// four custom permsid/value controllers, disposed on [State.dispose].
 class _GrantPermDialog extends StatefulWidget {
   final TsClient client;
   final TsConnectionNotifier notifier;
@@ -2757,7 +2594,6 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
   late final TextEditingController _channelValue;
   late final TextEditingController _serverPermsid;
   late final TextEditingController _serverValue;
-  // User-selected grant value per preset permsid (survives rebuilds).
   final Map<String, int> _grantValues = {};
 
   @override
@@ -2785,14 +2621,11 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
         content: Text(
           error == null ? al.permOpSucceeded : al.permOpFailed(error),
         ),
-        backgroundColor: error == null ? null : Colors.red.shade900,
         duration: const Duration(seconds: 3),
       ),
     );
   }
 
-  /// One preset row: label, permsid + current state, value picker and
-  /// grant/revoke buttons wired to [onGrant]/[onRevoke].
   Widget _presetRow(
     _PermPreset p,
     Future<void> Function(int value) onGrant,
@@ -2803,17 +2636,20 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
       dense: true,
       title: Text(
         p.label,
-        style: const TextStyle(color: Colors.white, fontSize: 14),
+        style: GraphiteType.rowLabel(color: GraphiteColors.ink, fontSize: 14),
       ),
       subtitle: Text(
         '${p.permsid} · ${al.permCurrent(p.currentHint)}',
-        style: const TextStyle(color: Colors.grey, fontSize: 11),
+        style: GraphiteType.monoIndex(
+          color: GraphiteColors.secondary,
+          fontSize: 11.5,
+        ),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           DropdownButton<int>(
-            dropdownColor: const Color(0xFF1A1A2E),
+            dropdownColor: GraphiteColors.module,
             value: _grantValues[p.permsid] ?? p.grantValue,
             items: p.valueChoices
                 .map(
@@ -2821,7 +2657,7 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
                     value: v,
                     child: Text(
                       '$v',
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      style: GraphiteType.monoIndex(color: GraphiteColors.ink),
                     ),
                   ),
                 )
@@ -2836,13 +2672,13 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
           IconButton(
             tooltip: al.grantPermission,
             icon: const Icon(Icons.add_circle_outline, size: 20),
-            color: Colors.greenAccent,
+            color: GraphiteColors.teal,
             onPressed: () => onGrant(_grantValues[p.permsid] ?? p.grantValue),
           ),
           IconButton(
             tooltip: al.revokePermission,
             icon: const Icon(Icons.remove_circle_outline, size: 20),
-            color: Colors.redAccent,
+            color: GraphiteColors.secondary,
             onPressed: onRevoke,
           ),
         ],
@@ -2850,7 +2686,6 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
     );
   }
 
-  /// Free-form permsid + value row for one scope.
   Widget _customRow({
     required TextEditingController permsidController,
     required TextEditingController valueController,
@@ -2865,7 +2700,7 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
         children: [
           Text(
             al.permCustomSection,
-            style: const TextStyle(color: Colors.grey, fontSize: 12),
+            style: GraphiteType.meta(color: GraphiteColors.secondary),
           ),
           const SizedBox(height: 8),
           Row(
@@ -2873,10 +2708,9 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
               Expanded(
                 child: TextField(
                   controller: permsidController,
-                  style: const TextStyle(color: Colors.white),
+                  style: GraphiteType.body(color: GraphiteColors.ink),
                   decoration: InputDecoration(
                     hintText: al.permCustomPermsid,
-                    hintStyle: const TextStyle(color: Colors.grey),
                     isDense: true,
                   ),
                 ),
@@ -2887,10 +2721,9 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
                 child: TextField(
                   controller: valueController,
                   keyboardType: TextInputType.number,
-                  style: const TextStyle(color: Colors.white),
+                  style: GraphiteType.monoIndex(color: GraphiteColors.ink),
                   decoration: InputDecoration(
                     hintText: al.permCustomValue,
-                    hintStyle: const TextStyle(color: Colors.grey),
                     isDense: true,
                   ),
                 ),
@@ -2898,7 +2731,7 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
               IconButton(
                 tooltip: al.grantPermission,
                 icon: const Icon(Icons.add_circle_outline, size: 20),
-                color: Colors.greenAccent,
+                color: GraphiteColors.teal,
                 onPressed: () {
                   final permsid = permsidController.text.trim();
                   final value = int.tryParse(valueController.text.trim()) ?? 0;
@@ -2908,7 +2741,7 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
               IconButton(
                 tooltip: al.revokePermission,
                 icon: const Icon(Icons.remove_circle_outline, size: 20),
-                color: Colors.redAccent,
+                color: GraphiteColors.secondary,
                 onPressed: () {
                   final permsid = permsidController.text.trim();
                   if (permsid.isNotEmpty) onRevoke(permsid);
@@ -2927,8 +2760,6 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
     final c = widget.client;
     final dbid = c.databaseId;
     final cid = c.channelId;
-    // Presets are rebuilt every build; their grant values default to the
-    // current client state, while user overrides live in [_grantValues].
     final presets = <_PermPreset>[
       _PermPreset(
         label: al.permPresetTalkPower,
@@ -2962,39 +2793,21 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              width: 36,
-              height: 4,
-              margin: const EdgeInsets.only(top: 10, bottom: 6),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Colors.grey.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
+            const GraphiteSheetHandle(),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
               child: Text(
                 '${al.menuGrantRevokePerms} · ${widget.client.nickname}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                ),
+                style: GraphiteType.moduleHead(),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            const Divider(height: 1, color: Color(0xFF2A2A4A)),
-            // ── Channel-scoped permissions ──
+            const GraphiteHairline(),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
               child: Text(
                 al.permChannelSection,
-                style: const TextStyle(
-                  color: Colors.blueAccent,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: GraphiteType.meta(color: GraphiteColors.teal),
               ),
             ),
             for (final p in presets)
@@ -3039,17 +2852,12 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
                 _report(e);
               },
             ),
-            const Divider(height: 1, color: Color(0xFF2A2A4A)),
-            // ── Server-wide permissions ──
+            const GraphiteHairline(),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
               child: Text(
                 al.permServerSection,
-                style: const TextStyle(
-                  color: Colors.blueAccent,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: GraphiteType.meta(color: GraphiteColors.teal),
               ),
             ),
             for (final p in presets)
@@ -3090,6 +2898,190 @@ class _GrantPermDialogState extends State<_GrantPermDialog> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Poke-message prompt. Owns its [TextEditingController] so it outlives the
+/// dialog's exit transition ([State.dispose] runs only after the route's widget
+/// tree has stopped rebuilding), preventing "used after being disposed"
+/// crashes during the animated close frames.
+class _PokeDialog extends StatefulWidget {
+  const _PokeDialog();
+
+  @override
+  State<_PokeDialog> createState() => _PokeDialogState();
+}
+
+class _PokeDialogState extends State<_PokeDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final al = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(al.poke),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        style: GraphiteType.body(color: GraphiteColors.ink),
+        decoration: InputDecoration(hintText: al.pokeHint),
+      ),
+      actions: [
+        GraphitePillButton.compact(
+          label: al.cancel,
+          variant: GraphitePillVariant.ghost,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        GraphitePillButton.compact(
+          label: al.send,
+          variant: GraphitePillVariant.primary,
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+        ),
+      ],
+    );
+  }
+}
+
+/// Kick-reason prompt. Pops the trimmed reason (or null when dismissed).
+class _KickDialog extends StatefulWidget {
+  /// The client's nickname for the dialog title.
+  final String nickname;
+  final bool fromServer;
+
+  const _KickDialog({required this.nickname, required this.fromServer});
+
+  @override
+  State<_KickDialog> createState() => _KickDialogState();
+}
+
+class _KickDialogState extends State<_KickDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final al = AppLocalizations.of(context);
+    final title = widget.fromServer
+        ? al.menuKickFromServer
+        : al.menuKickFromChannel;
+
+    return AlertDialog(
+      title: Text('$title · ${widget.nickname}'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        style: GraphiteType.body(color: GraphiteColors.ink),
+        decoration: InputDecoration(hintText: al.kickReasonHint),
+      ),
+      actions: [
+        GraphitePillButton.compact(
+          label: al.cancel,
+          variant: GraphitePillVariant.ghost,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        GraphitePillButton.compact(
+          label: al.startKick,
+          variant: GraphitePillVariant.primary,
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+        ),
+      ],
+    );
+  }
+}
+
+/// Ban dialog: duration presets + optional reason. Pops a (seconds,
+/// reason) record, or null when dismissed.
+class _BanDialog extends StatefulWidget {
+  final String nickname;
+
+  const _BanDialog({required this.nickname});
+
+  @override
+  State<_BanDialog> createState() => _BanDialogState();
+}
+
+class _BanDialogState extends State<_BanDialog> {
+  late final TextEditingController _controller;
+  int _seconds = 0; // default: permanent
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final al = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text('${al.menuBan} · ${widget.nickname}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<int>(
+            initialValue: _seconds,
+            dropdownColor: GraphiteColors.module,
+            style: GraphiteType.body(color: GraphiteColors.ink),
+            decoration: InputDecoration(labelText: al.banDurationLabel),
+            items: [
+              DropdownMenuItem(value: 0, child: Text(al.banDurationPermanent)),
+              DropdownMenuItem(value: 3600, child: Text(al.banDuration1h)),
+              DropdownMenuItem(value: 86400, child: Text(al.banDuration1d)),
+              DropdownMenuItem(value: 604800, child: Text(al.banDuration1w)),
+            ],
+            onChanged: (v) => setState(() => _seconds = v ?? 0),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            style: GraphiteType.body(color: GraphiteColors.ink),
+            decoration: InputDecoration(hintText: al.banReasonHint),
+          ),
+        ],
+      ),
+      actions: [
+        GraphitePillButton.compact(
+          label: al.cancel,
+          variant: GraphitePillVariant.ghost,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        GraphitePillButton.compact(
+          label: al.startBan,
+          variant: GraphitePillVariant.primary,
+          onPressed: () =>
+              Navigator.of(context).pop((_seconds, _controller.text.trim())),
+        ),
+      ],
     );
   }
 }
