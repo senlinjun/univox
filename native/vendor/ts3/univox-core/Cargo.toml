@@ -1,0 +1,15 @@
+[package]
+name = "univox-core-ts3"
+description = "Vendored TS3-era Univox core abstractions for NEk0"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync", "signal", "process", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures = "0.3"
+thiserror = "2"
+tracing = "0.1"
+bytes = "1"

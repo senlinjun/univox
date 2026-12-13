@@ -2025,8 +2025,8 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "univox-client",
- "univox-core 0.1.0",
- "univox-core 0.1.0 (git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87)",
+ "univox-core",
+ "univox-core-ts3",
  "univox-proto",
  "univox-rtmp",
  "univox-ts3",
@@ -2056,7 +2056,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "univox-core 0.1.0",
+ "univox-core",
  "univox-proto",
  "univox-rtmp",
 ]
@@ -2075,9 +2075,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "univox-core"
+name = "univox-core-ts3"
 version = "0.1.0"
-source = "git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87#3755ba03b1923530ec83301b8aac3b0154461f87"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2121,7 +2120,6 @@ dependencies = [
 [[package]]
 name = "univox-ts3"
 version = "0.1.0"
-source = "git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87#3755ba03b1923530ec83301b8aac3b0154461f87"
 dependencies = [
  "async-trait",
  "base64",
@@ -2137,14 +2135,13 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "univox-core 0.1.0 (git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87)",
+ "univox-core-ts3",
  "univox-ts3-proto",
 ]
 
 [[package]]
 name = "univox-ts3-proto"
 version = "0.1.0"
-source = "git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87#3755ba03b1923530ec83301b8aac3b0154461f87"
 dependencies = [
  "aes",
  "base64",
