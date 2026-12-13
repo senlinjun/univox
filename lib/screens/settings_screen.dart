@@ -35,7 +35,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static const _languageOptions = ['system', 'en', 'zh'];
-  static const _githubUrl = 'https://github.com/senlinjun/NEk0';
+  static const _githubUrl = 'https://github.com/senlinjun/Univox';
 
   final OtaSettings _ota = OtaSettings();
   bool _otaLoaded = false;
@@ -1259,7 +1259,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'NEk0',
+                                'Univox',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 16,

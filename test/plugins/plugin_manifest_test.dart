@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:NEk0/plugins/plugin_manifest.dart';
+import 'package:univox/plugins/plugin_manifest.dart';
 
 void main() {
   group('PluginManifest', () {
@@ -12,7 +12,7 @@ void main() {
         'author': 'Tester',
         'description': 'Plays clips',
         'entry': 'main.lua',
-        'protocols': ['ts3', 'univox'],
+        'protocols': ['ts3', 'voxcore'],
         'permissions': ['events.read', 'audio.inject', 'audio.dsp'],
         'settings': [
           {
@@ -37,7 +37,7 @@ void main() {
             'name': 'boom',
             'usage': '/boom',
             'description': 'Play boom',
-            'protocols': ['univox'],
+            'protocols': ['voxcore'],
             'requires_capability': 'rtmp_stream',
           },
         ],
@@ -63,7 +63,7 @@ void main() {
       expect(manifest.defaultConfig()['gain'], 1.5);
 
       expect(manifest.supportsProtocol('ts3'), isTrue);
-      expect(manifest.supportsProtocol('univox'), isTrue);
+      expect(manifest.supportsProtocol('voxcore'), isTrue);
       expect(manifest.supportsProtocol('unknown'), isFalse);
 
       final cmd = manifest.commands.single;
@@ -71,7 +71,7 @@ void main() {
         manifest.contributionMatches(
           cmd.protocols,
           cmd.requiresCapability,
-          'univox',
+          'voxcore',
         ),
         isTrue,
       );

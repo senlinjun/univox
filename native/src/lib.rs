@@ -18,7 +18,7 @@ use std::time::Instant;
 use tokio::runtime::Runtime;
 
 pub static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
-    // Surface univox's internal tracing (connection timeouts, unacked
+    // Surface VoxCore's internal tracing (connection timeouts, unacked
     // packets, ...) on stderr → logcat: without a subscriber every warn
     // is silently dropped and connection drops leave no trace at all.
     let _ = tracing_subscriber::fmt()
@@ -256,7 +256,7 @@ pub static SWIPE_DISCONNECT: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(fal
 pub static OUTPUT_RESTART_REQUESTED: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(false));
 pub enum ActiveSession {
     Ts3(std::sync::Arc<univox_ts3::Ts3Session>),
-    Univox(std::sync::Arc<univox_client::UnivoxSession>),
+    VoxCore(std::sync::Arc<voxcore_client::VoxCoreSession>),
 }
 pub static CONNECTION_STASH: Lazy<Mutex<Option<ActiveSession>>> =
     Lazy::new(|| Mutex::new(None));
@@ -409,7 +409,7 @@ pub enum TsEvent {
 }
 
 /// Capabilities supported by each protocol backend so plugins can adapt
-/// cleanly across TeamSpeak 3, Univox, and future protocols.
+/// cleanly across TeamSpeak 3, VoxCore, and future protocols.
 pub fn protocol_capabilities(protocol: &str) -> &'static [&'static str] {
     match protocol {
         "ts3" => &[
@@ -420,7 +420,7 @@ pub fn protocol_capabilities(protocol: &str) -> &'static [&'static str] {
             "permissions",
             "privilege_key",
         ],
-        "univox" => &[
+        "voxcore" => &[
             "voice",
             "chat",
             "poke",
@@ -963,7 +963,7 @@ impl JitterStats {
 pub struct TsConnection {
     pub connected: bool,
     pub connecting: bool,
-    /// Currently connected backend protocol: `"ts3"`, `"univox"`, or `""`.
+    /// Currently connected backend protocol: `"ts3"`, `"voxcore"`, or `""`.
     pub active_protocol: String,
     pub server_name: String,
     /// Server property snapshot for the server-settings dialog prefill
@@ -977,7 +977,7 @@ pub struct TsConnection {
     pub server_has_password: Option<bool>,
     pub nickname: String,
     pub own_client_id: u32,
-    /// Self state the UI last set (SetMuted/SetAway commands). The univox
+    /// Self state the UI last set (SetMuted/SetAway commands). The VoxCore
     /// reconnect supervisor only restores the channel and the reconnect
     /// handshake carries connect-time mutes, so the Reconnected handler
     /// re-applies these via `update_self`.

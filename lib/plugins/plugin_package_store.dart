@@ -73,7 +73,7 @@ class PluginPackageStore {
 
   static const _bundledSpecs = <_BundledPluginSpec>[
     _BundledPluginSpec(
-      id: 'nek0.entry_sound',
+      id: 'univox.entry_sound',
       assetDir: 'assets/plugins/entry_sound',
       files: ['manifest.json', 'main.lua'],
       defaultEnabled: true,
@@ -118,7 +118,7 @@ class PluginPackageStore {
   Future<String> _loadAssetString(String key) =>
       _assetLoader != null ? _assetLoader(key) : rootBundle.loadString(key);
 
-  /// Validates a raw `.zip` / `.nek0plugin` archive without mutating disk.
+  /// Validates a raw `.zip` / `.univoxplugin` archive without mutating disk.
   InspectedPluginPackage inspectZipBytes(Uint8List bytes) {
     if (bytes.isEmpty) {
       throw const PluginImportException(PluginImportError.invalidZip, 'empty');
@@ -317,7 +317,7 @@ class PluginPackageStore {
       }
       if (!seeded.contains(spec.id)) {
         seeded.add(spec.id);
-        if (spec.id == 'nek0.entry_sound') {
+        if (spec.id == 'univox.entry_sound') {
           await _migrateLegacyEntrySound(prefs, dir, enabled);
         } else if (spec.defaultEnabled && !enabled.contains(spec.id)) {
           enabled.add(spec.id);
@@ -337,7 +337,7 @@ class PluginPackageStore {
     Directory pluginDir,
     List<String> enabledList,
   ) async {
-    const id = 'nek0.entry_sound';
+    const id = 'univox.entry_sound';
     final legacyEnabled = prefs.getBool('entry_sound_enabled');
     final legacyEcho = prefs.getBool('entry_sound_local_echo');
     final legacyName = prefs.getString('entry_sound_name');

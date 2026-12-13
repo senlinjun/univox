@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/models/privilege.dart';
+import 'package:univox/models/privilege.dart';
 
 void main() {
   test('empty input is tier none', () {

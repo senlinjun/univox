@@ -1,4 +1,4 @@
-/// Permissions that a NEk0 dynamic plugin package can request in `manifest.json`.
+/// Permissions that a Univox dynamic plugin package can request in `manifest.json`.
 enum PluginPermission {
   eventsRead('events.read', isElevated: false),
   chatSend('chat.send', isElevated: false),
@@ -227,7 +227,7 @@ class PluginManifestException implements Exception {
   String toString() => 'PluginManifestException: $message';
 }
 
-/// Returns capabilities exposed by a protocol backend (`ts3`, `univox`).
+/// Returns capabilities exposed by a protocol backend (`ts3`, `voxcore`).
 Set<String> protocolCapabilities(String protocol) => switch (protocol) {
   'ts3' => const {
     'voice',
@@ -237,7 +237,7 @@ Set<String> protocolCapabilities(String protocol) => switch (protocol) {
     'permissions',
     'privilege_key',
   },
-  'univox' => const {
+  'voxcore' => const {
     'voice',
     'chat',
     'poke',

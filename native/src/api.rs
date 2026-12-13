@@ -21,17 +21,17 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use univox_client::{RtmpStreamTicket, UnivoxConnectOptions, UnivoxSession};
-use univox_core::connect::ConnectOptions;
-use univox_core::event::Event as UxEvent;
-use univox_core::event::EventStream;
-use univox_core::id::{ChannelId, MemberId};
-use univox_core::model::{
+use voxcore_client::{RtmpStreamTicket, VoxCoreConnectOptions, VoxCoreSession};
+use voxcore_core::connect::ConnectOptions;
+use voxcore_core::event::Event as UxEvent;
+use voxcore_core::event::EventStream;
+use voxcore_core::id::{ChannelId, MemberId};
+use voxcore_core::model::{
     ChannelOptions, ClientMoveReason, DisconnectReason, MemberLeftReason, MessageTarget,
     Permanence, RtmpStreamInfo, Server as UxServer,
 };
-use univox_core::session::Session as _;
-use univox_proto::{
+use voxcore_core::session::Session as _;
+use voxcore_proto::{
     read_ft_status, write_ft_handshake, DecodedS2cVoice, MemberRole, WireFileTicket,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -133,7 +133,7 @@ pub(crate) fn maybe_publish_ft_progress(task_id: u32, task: &crate::FtTask, forc
     }
 }
 
-/// Streams an accepted Univox file download onto the local disk. Runs on the
+/// Streams an accepted VoxCore file download onto the local disk. Runs on the
 /// tokio runtime and polls the cooperative cancel flag between 16 KiB chunks.
 fn spawn_download_task(task_id: u32, ticket: WireFileTicket, control_peer: SocketAddr) {
     RUNTIME.spawn(async move {
@@ -149,7 +149,7 @@ fn spawn_download_task(task_id: u32, ticket: WireFileTicket, control_peer: Socke
             if let Some(parent) = std::path::Path::new(&local_path).parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let addr = univox_client::filetransfer::resolve_transfer_addr(
+            let addr = voxcore_client::filetransfer::resolve_transfer_addr(
                 &ticket.host,
                 ticket.port,
                 control_peer,
@@ -217,7 +217,7 @@ fn spawn_download_task(task_id: u32, ticket: WireFileTicket, control_peer: Socke
     });
 }
 
-/// Streams a local file into an accepted Univox upload ticket.
+/// Streams a local file into an accepted VoxCore upload ticket.
 fn spawn_upload_task(
     task_id: u32,
     ticket: WireFileTicket,
@@ -231,7 +231,7 @@ fn spawn_upload_task(
             None => return,
         };
         let result: Result<(), String> = async {
-            let addr = univox_client::filetransfer::resolve_transfer_addr(
+            let addr = voxcore_client::filetransfer::resolve_transfer_addr(
                 &ticket.host,
                 ticket.port,
                 control_peer,
@@ -286,15 +286,15 @@ fn spawn_upload_task(
     });
 }
 
-// ─── Univox roles & permission hints ────────────────────────────────
+// ─── VoxCore roles & permission hints ────────────────────────────────
 
-const UNIVOX_ADMIN_GROUP_ID: u64 = 1;
-const UNIVOX_MEMBER_GROUP_ID: u64 = 2;
+const VOXCORE_ADMIN_GROUP_ID: u64 = 1;
+const VOXCORE_MEMBER_GROUP_ID: u64 = 2;
 
-fn univox_role_groups() -> Vec<TsServerGroup> {
+fn voxcore_role_groups() -> Vec<TsServerGroup> {
     vec![
         TsServerGroup {
-            id: UNIVOX_ADMIN_GROUP_ID,
+            id: VOXCORE_ADMIN_GROUP_ID,
             name: "Admin".into(),
             is_permanent: true,
             needed_member_add_power: 0,
@@ -302,7 +302,7 @@ fn univox_role_groups() -> Vec<TsServerGroup> {
             sort_id: 1,
         },
         TsServerGroup {
-            id: UNIVOX_MEMBER_GROUP_ID,
+            id: VOXCORE_MEMBER_GROUP_ID,
             name: "Member".into(),
             is_permanent: true,
             needed_member_add_power: 0,
@@ -312,7 +312,7 @@ fn univox_role_groups() -> Vec<TsServerGroup> {
     ]
 }
 
-fn univox_client_hints(is_admin: bool) -> u64 {
+fn voxcore_client_hints(is_admin: bool) -> u64 {
     if is_admin {
         // KickServer(1) | MoveClient(8) | PrivateMessage(16) | Poke(32) | ModifyPermissions(256)
         1 | 8 | 16 | 32 | 256
@@ -322,7 +322,7 @@ fn univox_client_hints(is_admin: bool) -> u64 {
     }
 }
 
-fn univox_channel_hints(is_admin: bool) -> u64 {
+fn voxcore_channel_hints(is_admin: bool) -> u64 {
     if is_admin {
         // Join(1) | Modify(2) | ForceDelete(4) | Delete(8) | Subscribe(16)
         // | FileUpload(64) | FileDownload(128) | FileDelete(256) | FileRename(512)
@@ -334,13 +334,13 @@ fn univox_channel_hints(is_admin: bool) -> u64 {
     }
 }
 
-/// Normalizes a user-entered Univox server address to `host:port` (default `:9987`).
-fn normalize_univox_address(raw: &str) -> Result<String, String> {
+/// Normalizes a user-entered VoxCore server address to `host:port` (default `:9987`).
+fn normalize_voxcore_address(raw: &str) -> Result<String, String> {
     let s = raw.trim();
     if s.is_empty() {
         return Err("Empty server address".into());
     }
-    let s = s.strip_prefix("univox://").unwrap_or(s);
+    let s = s.strip_prefix("voxcore://").unwrap_or(s);
     let s = s.split('/').next().unwrap_or(s).trim();
     if s.is_empty() {
         return Err("Invalid server address".into());
@@ -405,8 +405,8 @@ fn rtmp_ticket_to_ts(t: &RtmpStreamTicket) -> TsRtmpTicket {
     }
 }
 
-/// Rebuilds the roster JSON (channels + clients) from the univox book mirror.
-fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>) {
+/// Rebuilds the roster JSON (channels + clients) from the VoxCore book mirror.
+fn refresh_from_book(book: &voxcore_core::Book) -> (Vec<TsChannel>, Vec<TsClient>) {
     let Some((server, channels_raw, members_raw, self_member)) = book.with(|b| {
         (
             b.server.clone().unwrap_or_default(),
@@ -464,8 +464,8 @@ fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>
             m.extra.get("role").map(|r| r == "admin").unwrap_or(false) || !m.role_ids.is_empty()
         })
         .unwrap_or(false);
-    let client_hints = univox_client_hints(own_is_admin);
-    let channel_hints = univox_channel_hints(own_is_admin);
+    let client_hints = voxcore_client_hints(own_is_admin);
+    let channel_hints = voxcore_channel_hints(own_is_admin);
 
     let channels = channels_raw
         .iter()
@@ -510,9 +510,9 @@ fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>
             let is_admin = m.extra.get("role").map(|r| r == "admin").unwrap_or(false)
                 || !m.role_ids.is_empty();
             let server_groups = if is_admin {
-                vec![UNIVOX_ADMIN_GROUP_ID]
+                vec![VOXCORE_ADMIN_GROUP_ID]
             } else {
-                vec![UNIVOX_MEMBER_GROUP_ID]
+                vec![VOXCORE_MEMBER_GROUP_ID]
             };
             let server_group_names: Vec<String> = server_groups
                 .iter()
@@ -751,12 +751,12 @@ async fn do_connect_dispatch(
     protocol: String,
 ) -> Result<(), String> {
     match protocol.as_str() {
-        "univox" => do_connect_univox(address, nickname, channel, password, token).await,
+        "voxcore" => do_connect_voxcore(address, nickname, channel, password, token).await,
         "ts3" => crate::ts3_backend::do_connect(address, nickname, channel, password, token).await,
         _ => {
             // Auto mode: briefly probe TCP control port 9987 (or custom port). If a
-            // Univox server accepts TCP cleanly, use Univox; otherwise fall back to TS3 UDP.
-            let is_univox = if let Some(probe) = parse_probe_tcp_addr(&address) {
+            // VoxCore server accepts TCP cleanly, use VoxCore; otherwise fall back to TS3 UDP.
+            let is_voxcore = if let Some(probe) = parse_probe_tcp_addr(&address) {
                 match tokio::time::timeout(
                     Duration::from_millis(1200),
                     tokio::net::TcpStream::connect(&probe),
@@ -772,8 +772,8 @@ async fn do_connect_dispatch(
             } else {
                 false
             };
-            if is_univox {
-                do_connect_univox(address, nickname, channel, password, token).await
+            if is_voxcore {
+                do_connect_voxcore(address, nickname, channel, password, token).await
             } else {
                 crate::ts3_backend::do_connect(address, nickname, channel, password, token).await
             }
@@ -781,7 +781,7 @@ async fn do_connect_dispatch(
     }
 }
 
-async fn do_connect_univox(
+async fn do_connect_voxcore(
     address: String,
     nickname: String,
     channel: Option<String>,
@@ -790,24 +790,24 @@ async fn do_connect_univox(
 ) -> Result<(), String> {
     crate::install_panic_hook();
 
-    let resolved_addr = normalize_univox_address(&address)?;
+    let resolved_addr = normalize_voxcore_address(&address)?;
 
-    // Reuse non-JSON Univox UID if present, without clobbering stored TS3 JSON keys.
-    static UNIVOX_UID: once_cell::sync::Lazy<parking_lot::Mutex<Option<String>>> =
+    // Reuse non-JSON VoxCore UID if present, without clobbering stored TS3 JSON keys.
+    static VOXCORE_UID: once_cell::sync::Lazy<parking_lot::Mutex<Option<String>>> =
         once_cell::sync::Lazy::new(|| parking_lot::Mutex::new(None));
     let stored_id = IDENTITY_STASH.lock().clone();
     let client_uid = match stored_id.as_deref().map(str::trim) {
         Some(s) if !s.is_empty() && !s.starts_with('{') => s.to_string(),
         _ => {
-            let mut guard = UNIVOX_UID.lock();
+            let mut guard = VOXCORE_UID.lock();
             guard
-                .get_or_insert_with(|| format!("uvx_{}", univox_proto::random_token(16)))
+                .get_or_insert_with(|| format!("uvx_{}", voxcore_proto::random_token(16)))
                 .clone()
         }
     };
 
     let mut opts = ConnectOptions::new(resolved_addr).nickname(nickname.clone());
-    opts = opts.with_extension(UnivoxConnectOptions {
+    opts = opts.with_extension(VoxCoreConnectOptions {
         server_password: password.clone().filter(|p| !p.is_empty()),
         admin_token: token.clone().filter(|t| !t.is_empty()),
         client_uid: Some(client_uid.clone()),
@@ -817,7 +817,7 @@ async fn do_connect_univox(
     SFX_SUPPRESS_DISCONNECT.store(false, Ordering::Relaxed);
     SFX_DEFERRED_TEARDOWN.store(false, Ordering::Relaxed);
 
-    let session = UnivoxSession::connect(opts)
+    let session = VoxCoreSession::connect(opts)
         .await
         .map_err(|e| format!("{e}"))?;
 
@@ -845,7 +845,7 @@ async fn do_connect_univox(
 
     {
         let mut s = STATE.lock();
-        s.server_groups = univox_role_groups();
+        s.server_groups = voxcore_role_groups();
         s.channel_groups = Vec::new();
         s.own_perms = Vec::new();
         s.own_client_id = own_id;
@@ -855,7 +855,7 @@ async fn do_connect_univox(
     let (channels, clients) = refresh_from_book(&book);
 
     eprintln!(
-        "do_connect: Univox OK, {} channels, {} clients, {} rtmp streams, own_id={}",
+        "do_connect: VoxCore OK, {} channels, {} clients, {} rtmp streams, own_id={}",
         channels.len(),
         clients.len(),
         initial_streams.len(),
@@ -874,7 +874,7 @@ async fn do_connect_univox(
         let mut state = STATE.lock();
         state.connecting = false;
         state.connected = true;
-        state.active_protocol = "univox".to_string();
+        state.active_protocol = "voxcore".to_string();
         state.server_name = server.name.clone();
         state.own_client_id = own_id;
         state.self_input_muted = false;
@@ -890,14 +890,14 @@ async fn do_connect_univox(
             welcome_message,
             hostmessage: String::new(),
             hostmessage_mode: 0,
-            protocol: "univox".to_string(),
+            protocol: "voxcore".to_string(),
         });
         if !initial_streams.is_empty() {
             state.push_event(TsEvent::RtmpStreamsUpdated {});
         }
     }
 
-    *crate::CONNECTION_STASH.lock() = Some(crate::ActiveSession::Univox(session.clone()));
+    *crate::CONNECTION_STASH.lock() = Some(crate::ActiveSession::VoxCore(session.clone()));
 
     spawn_maintenance_task();
     restart_output_stream();
@@ -951,7 +951,7 @@ async fn do_connect_univox(
 
 // ─── Roster reconciliation ───────────────────────────────────────────
 
-fn spawn_roster_reconciler(session: Arc<UnivoxSession>, generation: u64) {
+fn spawn_roster_reconciler(session: Arc<VoxCoreSession>, generation: u64) {
     let seq = crate::ROSTER_RECONCILE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     RUNTIME.spawn(async move {
         for _ in 0..10 {
@@ -1003,7 +1003,7 @@ fn unwrap_seq(seq: u16, base: u16) -> u32 {
 ///
 /// The playout lead of the stream this packet belongs to is anchored here and
 /// adapted from the arrival margins measured here (see [crate::JitterStats]).
-/// The payload arrives as the raw fields of univox's `VoiceData::S2C` /
+/// The payload arrives as the raw fields of VoxCore's `VoiceData::S2C` /
 /// `S2CWhisper` — same shape the tsclientlib audio packets carried (speaker
 /// client id, voice sequence number, raw Opus bytes).
 pub(crate) fn decode_to_client_buffer(from_id: u16, seq_id: u16, opus_vec: Vec<u8>) {
@@ -2211,9 +2211,9 @@ pub(crate) fn schedule_teardown_after_kick_sfx() {
     });
 }
 
-// ─── Univox event handling ──────────────────────────────────────────
+// ─── VoxCore event handling ──────────────────────────────────────────
 
-/// Deduplication across the univox event stream. One channel transition
+/// Deduplication across the VoxCore event stream. One channel transition
 /// surfaces as up to three events (clientmoved + leftview + enterview can
 /// describe the same move), so per-client timestamps keep sounds and chat
 /// notices to one per movement within a short window. Sounds and notices
@@ -2294,7 +2294,7 @@ fn leave_sfx(reason: &MemberLeftReason) -> Option<u8> {
 /// server, 2 = moved in by someone, 3 = kicked into the channel. The wire
 /// `reasonid` rides in the member's extra map. `None` = not chat-worthy
 /// (subscription resync and friends).
-fn enter_view_reason(member: &univox_core::model::Member) -> Option<u8> {
+fn enter_view_reason(member: &voxcore_core::model::Member) -> Option<u8> {
     match member.extra.get("reasonid").map(|s| s.as_str()) {
         Some("0") => Some(0),
         Some("1") => Some(2), // Moved
@@ -2305,7 +2305,7 @@ fn enter_view_reason(member: &univox_core::model::Member) -> Option<u8> {
 
 /// The invoker's nickname for the leave kinds that have one ('' otherwise),
 /// resolved from the book — the kicker usually stays in view.
-fn invoker_name(book: &univox_core::Book, reason: &MemberLeftReason) -> String {
+fn invoker_name(book: &voxcore_core::Book, reason: &MemberLeftReason) -> String {
     let by = match reason {
         MemberLeftReason::Moved { by }
         | MemberLeftReason::ChannelKicked { by, .. }
@@ -2321,7 +2321,7 @@ fn invoker_name(book: &univox_core::Book, reason: &MemberLeftReason) -> String {
 /// Invoker name for SelfMoved/leave notices by raw id; only the moved/kicked
 /// kinds carry one.
 fn invoker_name_by_id(
-    book: &univox_core::Book,
+    book: &voxcore_core::Book,
     invoker_id: Option<u64>,
     kind: u8,
 ) -> String {
@@ -2335,7 +2335,7 @@ fn invoker_name_by_id(
     }
 }
 
-fn book_channel_name(book: &univox_core::Book, id: u64) -> String {
+fn book_channel_name(book: &voxcore_core::Book, id: u64) -> String {
     book.channel(&ChannelId::from_u64(id))
         .map(|c| c.name)
         .unwrap_or_default()
@@ -2343,7 +2343,7 @@ fn book_channel_name(book: &univox_core::Book, id: u64) -> String {
 
 /// True when a client other than `exclude` sits in `channel` and is
 /// recording (official CLIENT_RECORDING_IN_CHANNEL hint).
-fn channel_has_recorder(book: &univox_core::Book, channel: u64, exclude: u64) -> bool {
+fn channel_has_recorder(book: &voxcore_core::Book, channel: u64, exclude: u64) -> bool {
     book.with(|b| {
         b.members.values().any(|m| {
             m.id.as_u64() != Some(exclude)
@@ -2375,20 +2375,20 @@ fn disconnect_reason_text(reason: &DisconnectReason) -> String {
 }
 
 /// Platform wire error code of a unified error (None for local errors).
-fn univox_error_code(e: &univox_core::error::Error) -> Option<i32> {
+fn voxcore_error_code(e: &voxcore_core::error::Error) -> Option<i32> {
     match e {
-        univox_core::error::Error::Platform { code, .. } => Some(*code),
+        voxcore_core::error::Error::Platform { code, .. } => Some(*code),
         _ => None,
     }
 }
 
 /// Human-readable text for a failed session call (PermOp / SendFailed / RtmpOp).
-fn error_text(e: &univox_core::error::Error) -> String {
+fn error_text(e: &voxcore_core::error::Error) -> String {
     match e {
-        univox_core::error::Error::Permission { missing } => {
+        voxcore_core::error::Error::Permission { missing } => {
             format!("missing permission {missing}")
         }
-        univox_core::error::Error::Platform { code, message, .. } => {
+        voxcore_core::error::Error::Platform { code, message, .. } => {
             format!("{message} ({code})")
         }
         other => format!("{other}"),
@@ -2409,9 +2409,9 @@ fn push_rtmp_op(token: &str, ok: bool, error: Option<String>) {
     });
 }
 
-fn push_rtmp_ticket_err(token: &str, e: &univox_core::error::Error) {
+fn push_rtmp_ticket_err(token: &str, e: &voxcore_core::error::Error) {
     let msg = error_text(e);
-    let code = univox_error_code(e);
+    let code = voxcore_error_code(e);
     push_diag(&format!("rtmp ticket {}: err={} code={:?}", token, msg, code));
     STATE.lock().pending_events.push_back(TsEvent::RtmpTicket {
         token: token.to_string(),
@@ -2462,7 +2462,7 @@ fn apply_channel_snapshot(current: &mut Vec<TsChannel>, snapshot: Vec<TsChannel>
 }
 
 /// Rebuilds STATE's roster from the book mirror and tells Dart when changed.
-fn refresh_roster(book: &univox_core::Book, generation: u64) {
+fn refresh_roster(book: &voxcore_core::Book, generation: u64) {
     let _gate = crate::ROSTER_SYNC.lock();
     if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation {
         return;
@@ -2476,7 +2476,7 @@ fn refresh_roster(book: &univox_core::Book, generation: u64) {
     }
 }
 
-/// Voice packets from univox's encrypted UDP receiver.
+/// Voice packets from VoxCore's encrypted UDP receiver.
 fn on_voice_data(pkt: DecodedS2cVoice) {
     if !pkt.opus.is_empty() {
         contain_panic("voice decode", || {
@@ -2485,9 +2485,9 @@ fn on_voice_data(pkt: DecodedS2cVoice) {
     }
 }
 
-async fn handle_univox_event(
+async fn handle_voxcore_event(
     ev: UxEvent,
-    session: &Arc<UnivoxSession>,
+    session: &Arc<VoxCoreSession>,
     recent: &mut RecentClients,
     generation: u64,
 ) -> bool {
@@ -2927,7 +2927,7 @@ fn finalize_passive_disconnect(generation: u64, reason: &str) {
 }
 
 /// User-requested disconnect: queue the sound first, then close the session.
-async fn do_disconnect(session: &Arc<UnivoxSession>, generation: u64) {
+async fn do_disconnect(session: &Arc<VoxCoreSession>, generation: u64) {
     crate::rtmp_push::cancel_active("disconnected");
     schedule_sfx_teardown(SFX_DISCONNECTED);
     let _ = session.disconnect(Some("leaving".to_string())).await;
@@ -2947,7 +2947,7 @@ async fn do_disconnect(session: &Arc<UnivoxSession>, generation: u64) {
 }
 
 async fn event_loop(
-    session: Arc<UnivoxSession>,
+    session: Arc<VoxCoreSession>,
     mut events: EventStream,
     mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<Command>,
     generation: u64,
@@ -2976,7 +2976,7 @@ async fn event_loop(
                 match ev {
                     Some(ev) => {
                         let ev = (*ev).clone();
-                        let fut = handle_univox_event(ev, &session, &mut recent, generation);
+                        let fut = handle_voxcore_event(ev, &session, &mut recent, generation);
                         match std::panic::AssertUnwindSafe(fut).catch_unwind().await {
                             Ok(resubscribe) => {
                                 if resubscribe {
@@ -3036,7 +3036,7 @@ pub(crate) fn entry_sound_frames(pcm: &[f32]) -> Vec<&[f32]> {
 
 async fn handle_command(
     cmd: Command,
-    session: &Arc<UnivoxSession>,
+    session: &Arc<VoxCoreSession>,
     generation: u64,
 ) -> bool {
     let own_id = session.self_member_id().as_u64().unwrap_or(0);
@@ -3059,7 +3059,7 @@ async fn handle_command(
                 }
             };
             let result = session
-                .send_message(target, &univox_core::message::MessageContent::Plain(message))
+                .send_message(target, &voxcore_core::message::MessageContent::Plain(message))
                 .await;
             match result {
                 Ok(_) => {
@@ -3096,7 +3096,7 @@ async fn handle_command(
                     }
                 }
                 Err(e) => {
-                    if is_own && matches!(e, univox_core::error::Error::Auth(_)) {
+                    if is_own && matches!(e, voxcore_core::error::Error::Auth(_)) {
                         STATE
                             .lock()
                             .pending_events
@@ -3190,7 +3190,7 @@ async fn handle_command(
         }
         Command::BanClient { token, .. } => {
             if let Some(t) = token {
-                push_perm_op(&t, false, Some("Ban is not supported by Univox server".into()));
+                push_perm_op(&t, false, Some("Ban is not supported by VoxCore server".into()));
             }
         }
         // ── Channel management ───────────────────────────────────────
@@ -3203,7 +3203,7 @@ async fn handle_command(
                 Permanence::Temporary
             };
             let options = ChannelOptions {
-                kind: univox_core::model::ChannelKind::Voice,
+                kind: voxcore_core::model::ChannelKind::Voice,
                 name: args.name.clone().unwrap_or_default(),
                 parent: args
                     .parent_id
@@ -3291,7 +3291,7 @@ async fn handle_command(
                 push_perm_op(
                     &token,
                     false,
-                    Some("Changing channel parent is not supported by Univox server".into()),
+                    Some("Changing channel parent is not supported by VoxCore server".into()),
                 );
             } else {
                 let result = session
@@ -3311,7 +3311,7 @@ async fn handle_command(
         }
         // ── Permission management ────────────────────────────────────
         Command::ServerGroupAddClient { sgid, dbid, token } => {
-            let role = if sgid == UNIVOX_ADMIN_GROUP_ID {
+            let role = if sgid == VOXCORE_ADMIN_GROUP_ID {
                 MemberRole::Admin
             } else {
                 MemberRole::Member
@@ -3322,7 +3322,7 @@ async fn handle_command(
             push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
         }
         Command::ServerGroupDelClient { sgid, dbid, token } => {
-            if sgid == UNIVOX_ADMIN_GROUP_ID {
+            if sgid == VOXCORE_ADMIN_GROUP_ID {
                 let result = session
                     .set_member_role(&MemberId::from_u64(dbid), MemberRole::Member)
                     .await;
@@ -3340,11 +3340,11 @@ async fn handle_command(
             push_perm_op(
                 &token,
                 false,
-                Some("Granular TS3 permissions are not supported by Univox server".into()),
+                Some("Granular TS3 permissions are not supported by VoxCore server".into()),
             );
         }
         Command::RefreshGroups => {
-            STATE.lock().server_groups = univox_role_groups();
+            STATE.lock().server_groups = voxcore_role_groups();
         }
         Command::SyncRoster { .. } => {
             refresh_roster(&session.book(), generation);
@@ -3401,7 +3401,7 @@ async fn handle_command(
         }
         Command::FtDelete { cid, names, password: _, token } => {
             push_diag(&format!("ft delete {}: {} path(s)", token, names.len()));
-            let mut result: univox_core::error::Result<()> = Ok(());
+            let mut result: voxcore_core::error::Result<()> = Ok(());
             for name in &names {
                 result = session.delete_file(&ChannelId::from_u64(cid), name).await;
                 if result.is_err() {
@@ -3678,7 +3678,7 @@ pub(crate) fn push_perm_op_like_ft(token: &str, ok: bool, error: Option<String>)
 /// Android-only: other platforms disconnect through ts_disconnect.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_senlinjun_nek0_KeepAliveService_tsDisconnect(
+pub extern "system" fn Java_com_senlinjun_univox_KeepAliveService_tsDisconnect(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
 ) {
@@ -3702,8 +3702,8 @@ pub extern "system" fn Java_com_senlinjun_nek0_KeepAliveService_tsDisconnect(
                 use univox_core_ts3::session::Session as _;
                 let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
             }
-            crate::ActiveSession::Univox(s) => {
-                use univox_core::session::Session as _;
+            crate::ActiveSession::VoxCore(s) => {
+                use voxcore_core::session::Session as _;
                 let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
             }
         }
@@ -3747,8 +3747,8 @@ pub extern "C" fn ts_disconnect() -> *mut c_char {
                 use univox_core_ts3::session::Session as _;
                 let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
             }
-            crate::ActiveSession::Univox(s) => {
-                use univox_core::session::Session as _;
+            crate::ActiveSession::VoxCore(s) => {
+                use voxcore_core::session::Session as _;
                 let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
             }
         }
@@ -3806,7 +3806,7 @@ pub extern "C" fn ts_restart_audio_output() {
 /// Android-only: other platforms rely on the cpal stream-error rebuild path.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_senlinjun_nek0_KeepAliveService_tsRestartAudioOutput(
+pub extern "system" fn Java_com_senlinjun_univox_KeepAliveService_tsRestartAudioOutput(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
 ) {
@@ -3821,7 +3821,7 @@ pub extern "system" fn Java_com_senlinjun_nek0_KeepAliveService_tsRestartAudioOu
 /// with "android context was not initialized". Android-only.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_senlinjun_nek0_MainActivity_tsInitAndroid(
+pub extern "system" fn Java_com_senlinjun_univox_MainActivity_tsInitAndroid(
     env: jni::JNIEnv,
     _class: jni::objects::JClass,
     context: jni::objects::JObject,
@@ -5568,7 +5568,7 @@ pub extern "C" fn ts_ft_download(
 }
 
 /// Starts downloading a client's avatar into `dest` (local absolute path).
-/// The univox helper resolves the avatar's remote path
+/// The VoxCore helper resolves the avatar's remote path
 /// (`/avatar_<base64HashClientUID>`, channel-0 storage) from the uid
 /// internally. Returns the task id (>0) for progress/cancel tracking, 0 when
 /// not queued (not connected, malformed uid).
@@ -5638,7 +5638,7 @@ pub extern "C" fn ts_delete_avatar(_uid: *const c_char, token: *const c_char) ->
     if !token.is_null() {
         let token = unsafe { cstr_to_string(token) };
         if !token.is_empty() {
-            push_perm_op(&token, false, Some("Avatars are not supported by Univox server".into()));
+            push_perm_op(&token, false, Some("Avatars are not supported by VoxCore server".into()));
         }
     }
     0
@@ -6466,8 +6466,8 @@ mod tests {
 
     /// Builds an enterview member whose extra carries the given raw row
     /// keys (the wire `reasonid` rides in the member's extra map).
-    fn member_with_reasonid(reasonid: &str) -> univox_core::model::Member {
-        let mut m = univox_core::model::Member::default();
+    fn member_with_reasonid(reasonid: &str) -> voxcore_core::model::Member {
+        let mut m = voxcore_core::model::Member::default();
         m.extra.insert("reasonid".into(), reasonid.into());
         m
     }
@@ -6481,12 +6481,12 @@ mod tests {
         // The initial subscription resync (2) and unknown values stay silent.
         assert_eq!(enter_view_reason(&member_with_reasonid("2")), None);
         assert_eq!(enter_view_reason(&member_with_reasonid("9")), None);
-        assert_eq!(enter_view_reason(&univox_core::model::Member::default()), None);
+        assert_eq!(enter_view_reason(&voxcore_core::model::Member::default()), None);
     }
 
     #[test]
     fn leave_kind_maps_all_real_leaves() {
-        use univox_core::model::MemberLeftReason;
+        use voxcore_core::model::MemberLeftReason;
         assert_eq!(leave_kind(&MemberLeftReason::Moved { by: None }), Some(1));
         assert_eq!(
             leave_kind(&MemberLeftReason::ChannelKicked { by: None, message: String::new() }),

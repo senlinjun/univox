@@ -1,4 +1,4 @@
-//! Unified Rust plugin host for NEk0 dynamic Lua 5.4 plugin packages.
+//! Unified Rust plugin host for Univox dynamic Lua 5.4 plugin packages.
 //!
 //! Locking discipline:
 //! - `PLUGIN_HOST` is never held while awaiting network I/O or holding `STATE`.
@@ -64,7 +64,7 @@ pub(crate) enum PluginWorkerMsg {
 static PLUGIN_WORKER_TX: Lazy<Sender<PluginWorkerMsg>> = Lazy::new(|| {
     let (tx, rx) = mpsc::channel::<PluginWorkerMsg>();
     std::thread::Builder::new()
-        .name("nek0-plugin-worker".to_string())
+        .name("univox-plugin-worker".to_string())
         .spawn(move || {
             while let Ok(msg) = rx.recv() {
                 match msg {
@@ -81,7 +81,7 @@ static PLUGIN_WORKER_TX: Lazy<Sender<PluginWorkerMsg>> = Lazy::new(|| {
                 }
             }
         })
-        .expect("failed to spawn nek0-plugin-worker");
+        .expect("failed to spawn univox-plugin-worker");
     tx
 });
 

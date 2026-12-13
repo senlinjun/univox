@@ -108,13 +108,13 @@ class TsConnectionState {
   /// classifies known WASAPI HRESULTs into a localized hint.
   final String? micError;
 
-  /// Active backend protocol reported on `connected` (`ts3` or `univox`).
+  /// Active backend protocol reported on `connected` (`ts3` or `voxcore`).
   final ServerProtocol activeProtocol;
 
-  /// Transient snackbar/toast message posted by a plugin via `nek0.toast()`.
+  /// Transient snackbar/toast message posted by a plugin via `univox.toast()`.
   final String? pluginToastMessage;
 
-  bool get isUnivox => activeProtocol == ServerProtocol.univox;
+  bool get isVoxCore => activeProtocol == ServerProtocol.voxcore;
   bool get isTs3 => activeProtocol == ServerProtocol.ts3;
 
   const TsConnectionState({
@@ -349,7 +349,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
   final Map<int, String> _channelPasswords = {};
   // Id of the server whose one-time privilege key (token) was submitted with
   // the current connect attempt; cleared from the server entry when a TS3
-  // connection succeeds (kept on Univox because admin_token is reusable).
+  // connection succeeds (kept on VoxCore because admin_token is reusable).
   String? _pendingTokenServerId;
   // True when the current connect attempt carried a pre-filled token in
   // clientinit — suppresses the post-connect privilege-key prompt for that
@@ -615,9 +615,9 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         final ownClient = clients.where((c) => c.id == ownId).firstOrNull;
         final joinedChannelId = ownClient?.channelId;
 
-        final isUnivox = (event['protocol'] as String?) == 'univox';
-        final resolvedProtocol = isUnivox
-            ? ServerProtocol.univox
+        final isVoxCore = (event['protocol'] as String?) == 'voxcore';
+        final resolvedProtocol = isVoxCore
+            ? ServerProtocol.voxcore
             : ServerProtocol.ts3;
 
         state = state.copyWith(
@@ -637,11 +637,11 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         );
 
         // TS3 privilege keys are one-time, so drop them on TS3 connect;
-        // Univox admin_token is reusable across sessions, so preserve it.
+        // VoxCore admin_token is reusable across sessions, so preserve it.
         final tokenServerId = _pendingTokenServerId;
         _pendingTokenServerId = null;
         _clientinitTokenSubmitted = false;
-        if (!isUnivox && tokenServerId != null) {
+        if (!isVoxCore && tokenServerId != null) {
           final servers = ref.read(serverListProvider).servers;
           final idx = servers.indexWhere((s) => s.id == tokenServerId);
           if (idx >= 0) {
@@ -651,7 +651,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
           }
         }
 
-        if (isUnivox) {
+        if (isVoxCore) {
           RtmpService.instance.syncFromNative();
         } else {
           RtmpService.instance.reset();
@@ -687,7 +687,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         // Battery-optimization exemption is requested AFTER the first-connect
         // OEM guide dialog (server_screen._maybeShowOemGuide), so the user
         // knows why the system settings page opens.
-        if (!isUnivox) {
+        if (!isVoxCore) {
           _saveIdentity();
         }
         // Pull our own directly-assigned permissions (clientpermlist answer
@@ -865,7 +865,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
       case 'channels_updated':
         // Re-fetch channels and clients from Rust cache. The merge keeps a
         // usable roster alive across the brief empty-mirror window while
-        // univox rebuilds it around a temporary reconnect.
+        // VoxCore rebuilds it around a temporary reconnect.
         final newChannels = mergeChannelRoster(
           state.channels,
           parseChannelRoster(TsNative.getChannels()),

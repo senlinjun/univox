@@ -311,7 +311,7 @@ abstract class AppLocalizations {
   /// No description provided for @keepAliveBody.
   ///
   /// In en, this message translates to:
-  /// **'To stay online in the background like a music player, allow NEk0 to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow NEk0 to auto-start\n• Background power management: allow background running'**
+  /// **'To stay online in the background like a music player, allow Univox to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow Univox to auto-start\n• Background power management: allow background running'**
   String get keepAliveBody;
 
   /// No description provided for @talking.
@@ -1115,14 +1115,14 @@ abstract class AppLocalizations {
   /// No description provided for @updateAvailableBody.
   ///
   /// In en, this message translates to:
-  /// **'NEk0 {version} is available.\n\nDownload and install it now?'**
+  /// **'Univox {version} is available.\n\nDownload and install it now?'**
   String updateAvailableBody(String version);
 
-  /// No description provided for @updatingNek0.
+  /// No description provided for @updatingUnivox.
   ///
   /// In en, this message translates to:
-  /// **'Updating NEk0'**
-  String get updatingNek0;
+  /// **'Updating Univox'**
+  String get updatingUnivox;
 
   /// No description provided for @downloading.
   ///
@@ -2105,19 +2105,19 @@ abstract class AppLocalizations {
   /// No description provided for @closeDialogTitle.
   ///
   /// In en, this message translates to:
-  /// **'Close NEk0'**
+  /// **'Close Univox'**
   String get closeDialogTitle;
 
   /// No description provided for @closeDialogBody.
   ///
   /// In en, this message translates to:
-  /// **'Do you want to quit NEk0, or keep it running in the system tray?'**
+  /// **'Do you want to quit Univox, or keep it running in the system tray?'**
   String get closeDialogBody;
 
   /// No description provided for @closeDialogConnectedBody.
   ///
   /// In en, this message translates to:
-  /// **'You are still connected — quitting will leave the server. You can also keep NEk0 running in the tray.'**
+  /// **'You are still connected — quitting will leave the server. You can also keep Univox running in the tray.'**
   String get closeDialogConnectedBody;
 
   /// No description provided for @closeDialogQuit.
@@ -2141,7 +2141,7 @@ abstract class AppLocalizations {
   /// No description provided for @trayMenuShow.
   ///
   /// In en, this message translates to:
-  /// **'Show NEk0'**
+  /// **'Show Univox'**
   String get trayMenuShow;
 
   /// No description provided for @trayMenuDisconnect.
@@ -2153,7 +2153,7 @@ abstract class AppLocalizations {
   /// No description provided for @trayMenuQuit.
   ///
   /// In en, this message translates to:
-  /// **'Quit NEk0'**
+  /// **'Quit Univox'**
   String get trayMenuQuit;
 
   /// No description provided for @recordingTitle.
@@ -2273,7 +2273,7 @@ abstract class AppLocalizations {
   /// No description provided for @recordingSaveDirDefault.
   ///
   /// In en, this message translates to:
-  /// **'Default (Downloads/NEk0/Recordings)'**
+  /// **'Default (Downloads/Univox/Recordings)'**
   String get recordingSaveDirDefault;
 
   /// No description provided for @recordingSaveDirPick.
@@ -2592,7 +2592,7 @@ abstract class AppLocalizations {
   ///
   /// In en, this message translates to:
   /// **'Univox'**
-  String get protocolUnivox;
+  String get protocolVoxCore;
 
   /// No description provided for @pluginsTitle.
   ///
@@ -2639,7 +2639,7 @@ abstract class AppLocalizations {
   /// No description provided for @pluginsEmptyHint.
   ///
   /// In en, this message translates to:
-  /// **'Import a .zip plugin package to extend NEk0.'**
+  /// **'Import a .zip plugin package to extend Univox.'**
   String get pluginsEmptyHint;
 
   /// No description provided for @pluginBundledBadge.

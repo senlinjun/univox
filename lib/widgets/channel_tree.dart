@@ -82,7 +82,7 @@ class ChannelTree extends StatefulWidget {
   onChannelStreamTap;
 
   /// True for TeamSpeak 3 (predecessor-id linked list `order`), false for
-  /// Univox (numeric `(order, id)` sorting).
+  /// VoxCore (numeric `(order, id)` sorting).
   final bool useLinkedListOrder;
 
   const ChannelTree({

@@ -2123,13 +2123,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing-subscriber",
- "univox-client",
- "univox-core 0.1.0",
- "univox-core 0.1.0 (git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87)",
- "univox-proto",
- "univox-rtmp",
+ "univox-core",
  "univox-ts3",
  "univox-ts3-proto",
+ "voxcore-client",
+ "voxcore-core",
+ "voxcore-proto",
+ "voxcore-rtmp",
 ]
 
 [[package]]
@@ -2151,35 +2151,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
-name = "univox-client"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
- "univox-core 0.1.0",
- "univox-proto",
- "univox-rtmp",
-]
-
-[[package]]
-name = "univox-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "futures",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
 name = "univox-core"
 version = "0.1.0"
 source = "git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87#3755ba03b1923530ec83301b8aac3b0154461f87"
@@ -2190,36 +2161,6 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "univox-proto"
-version = "0.1.0"
-dependencies = [
- "aes",
- "base64",
- "bytes",
- "curve25519-dalek",
- "eax",
- "hkdf",
- "rand",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
-name = "univox-rtmp"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "rand",
- "thiserror 2.0.18",
- "tokio",
  "tracing",
 ]
 
@@ -2242,7 +2183,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "univox-core 0.1.0 (git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87)",
+ "univox-core",
  "univox-ts3-proto",
 ]
 
@@ -2279,6 +2220,65 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "voxcore-client"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "voxcore-core",
+ "voxcore-proto",
+ "voxcore-rtmp",
+]
+
+[[package]]
+name = "voxcore-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "voxcore-proto"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "base64",
+ "bytes",
+ "curve25519-dalek",
+ "eax",
+ "hkdf",
+ "rand",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "voxcore-rtmp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "rand",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "walkdir"

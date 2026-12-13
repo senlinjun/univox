@@ -1,6 +1,6 @@
 # AGENTS.md
 
-NEk0: a TeamSpeak 3 client for Android, Windows and Linux. Flutter UI + Rust FFI. The
+Univox: a TeamSpeak 3 client for Android, Windows and Linux. Flutter UI + Rust FFI. The
 connection, audio codec, and session state live entirely in a Rust dynamic library
 inside the app process.
 
@@ -47,15 +47,15 @@ and `windows` (prebuild → `flutter build windows` → tag: zip release).
   `RUNTIME`, `CONNECTION_STASH`, lock-free per-client jitter buffers, `AUDIO_STREAM` /
   `MIC_STREAM` cpal streams). `src/api.rs`: all `ts_*` FFI exports, the connection event
   loop, audio mixing.
-- The protocol/session engine is **univox** (`univox-core` + `univox-ts3` +
+- The protocol/session engine is **VoxCore** (`voxcore-core` + `univox-ts3` +
   `univox-ts3-proto`, git deps pinned by rev in `native/Cargo.toml`). `univox-ts3` MUST
   stay on `default-features = false`: its default `voice` feature pulls `audiopus`, and
   a second static libopus cannot link into the cdylib next to `opus-rs` (and
-  `audiopus_sys` wants cmake on Android). Nek0 bypasses univox's PCM voice pipeline and
+  `audiopus_sys` wants cmake on Android). Univox bypasses VoxCore's PCM voice pipeline and
   uses the raw packet API instead — receive via `UdpConnection::voice_sink_handle()`
   (broadcast of `VoiceData::S2C{,Whisper}` = speaker clid + voice seq + raw Opus, fed
   straight into `decode_to_client_buffer`), send via `conn.send_voice([codec byte] ++
-  opus)` from the mic pipeline (`PacketType::Voice`; the univox actor owns the C2S seq).
+  opus)` from the mic pipeline (`PacketType::Voice`; the VoxCore actor owns the C2S seq).
 - Connection lifecycle lives in `native/src/api.rs`: `do_connect` parses the address
   (invite links/TSDNS via `univox_ts3::address`), converts Dart's stored identity JSON
   (`{key, counter, max_counter}` — tsclientlib/tsproto shape, kept for storage
@@ -67,11 +67,11 @@ and `windows` (prebuild → `flutter build windows` → tag: zip release).
   `COMMAND_TX` command queue via `tokio::select!`. `RecentClients` (2 s windows)
   dedupes the up-to-three events one channel transition produces (clientmoved +
   leftview + enterview). Permission hint bits in the roster JSON are computed
-  best-effort from our own `clientpermlist` (univox does not model hints). Group
+  best-effort from our own `clientpermlist` (VoxCore does not model hints). Group
   lists and own perms are fetched with plain execs at connect and on
-  `Command::RefreshGroups`/`OwnPermList`; file transfer runs on univox's streaming
+  `Command::RefreshGroups`/`OwnPermList`; file transfer runs on VoxCore's streaming
   `FileDownload`/`FileUpload` handles (password-aware `ftgetfilelist`/`ftdeletefile`
-  are exec'd by hand — univox's `list_files`/`delete_file` send no `cpw`).
+  are exec'd by hand — VoxCore's `list_files`/`delete_file` send no `cpw`).
   `session.identity()` is the post-connect identity; persist it after every connect.
 - `lib/services/ts_ffi.dart` — FFI bindings. Rust-returned strings MUST be freed via
   `ts_free_string` (the `_ptrToString` helper does this; use it for any new FFI functions).
@@ -111,7 +111,7 @@ and `windows` (prebuild → `flutter build windows` → tag: zip release).
   for the next tick.
 - Mic capture has two paths behind `AudioService` (`lib/services/audio_service.dart`):
   - Android: Kotlin `AudioRecord` in `MainActivity.kt` → EventChannel
-    `com.senlinjun.nek0/mic` → Dart → `ts_send_audio`.
+    `com.senlinjun.univox/mic` → Dart → `ts_send_audio`.
   - Windows/Linux: `ts_set_mic_capture` builds a cpal input stream inside the Rust core;
     its callback resamples to 48 kHz mono and feeds the same `Command::SendAudio` encode
     path. Dart polls `ts_get_mic_rms` (50ms timer) for the level meter.
@@ -172,7 +172,7 @@ and `windows` (prebuild → `flutter build windows` → tag: zip release).
   ts_state.dart, gated by `entrySoundSettingsProvider`) and calls
   `ts_play_entry_sound(bytes, local_echo)`; the Rust core decodes via `parse_wav_pcm` and
   handles `Command::PlayEntrySound`: a spawned task paces 20 ms opus frames through its own
-  `OpusEncoder` into `conn.send_voice` (the univox actor owns the seq, as for SendAudio),
+  `OpusEncoder` into `conn.send_voice` (the VoxCore actor owns the seq, as for SendAudio),
   bails out when `CONNECTION_GENERATION` moves on, and clears `ENTRY_SOUND_PLAYING` — the
   atomic that makes the `Command::SendAudio` arm run the mic pipeline analyze-only (live
   mic suppressed so injected and live packets never interleave; the level meter stays
@@ -197,7 +197,7 @@ and `windows` (prebuild → `flutter build windows` → tag: zip release).
 
 ## Android specifics
 
-- MethodChannel `com.senlinjun.nek0/service` (start/update/stop foreground service,
+- MethodChannel `com.senlinjun.univox/service` (start/update/stop foreground service,
   `request_battery_optimization_exemption`, `save_to_downloads`, `notify_poke`) is handled
   in `MainActivity.kt`.
 - One cached FlutterEngine (`"teamspeak_engine"`) is shared by the Activity and
@@ -218,7 +218,7 @@ and `windows` (prebuild → `flutter build windows` → tag: zip release).
   no ndk-glue, so `MainActivity.onCreate` calls the `tsInitAndroid` JNI export (see
   `native/src/api.rs`) at the very top. Keep that ordering intact when touching startup.
 - Kotlin sources live under `kotlin/com/example/teamspeak_apk/` but declare
-  `package com.senlinjun.nek0` (the applicationId). Keep the package, not the directory.
+  `package com.senlinjun.univox` (the applicationId). Keep the package, not the directory.
 
 ## Conventions
 
@@ -244,6 +244,6 @@ and `windows` (prebuild → `flutter build windows` → tag: zip release).
   labels are localized in Dart and passed to `KeepAliveService` via the service
   channel (`mute_label`/`unmute_label`/`disconnect_label`).
 - Platform scaffolding: `linux/` and `windows/` were generated by
-  `flutter create --platforms=... --project-name nek0 --org com.senlinjun` (the pubspec
-  name `NEk0` has uppercase letters, hence the explicit `--project-name`). Window/bundle
-  display name is NEk0; the executable stays lowercase `nek0`.
+  `flutter create --platforms=... --project-name univox --org com.senlinjun` (the pubspec
+  name `Univox` has uppercase letters, hence the explicit `--project-name`). Window/bundle
+  display name is Univox; the executable stays lowercase `univox`.

@@ -297,7 +297,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                   ? () => _onToolbarPlugins(toolbarActions, activeProto)
                   : null,
             ),
-            if (conn.connected && conn.isUnivox) _buildRtmpBanner(conn),
+            if (conn.connected && conn.isVoxCore) _buildRtmpBanner(conn),
             Expanded(
               child: conn.connecting
                   ? const Center(
@@ -379,8 +379,8 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final idx = siblings.indexWhere((c) => c.id == channel.id);
     final conn = ref.read(tsConnectionProvider);
     final activeProto = conn.activeProtocol.wireValue;
-    final isUnivox = conn.isUnivox;
-    final activeStream = isUnivox
+    final isVoxCore = conn.isVoxCore;
+    final activeStream = isVoxCore
         ? RtmpService.instance.streamForChannel(channel.id)
         : null;
     final pluginActions = ref
@@ -394,7 +394,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       canMoveDown: canMove && idx >= 0 && idx < siblings.length - 1,
       activeStream: activeStream,
       canStopStream: _canStopStream(activeStream),
-      showRtmpActions: isUnivox,
+      showRtmpActions: isVoxCore,
       pluginActions: pluginActions,
     );
     if (!mounted || result == null) return;
@@ -461,7 +461,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
   }
 
   /// Moves a channel one slot among its siblings (linked-list predecessor swap
-  /// for TS3, numeric `(order, id)` reindexing for Univox).
+  /// for TS3, numeric `(order, id)` reindexing for VoxCore).
   Future<void> _moveChannel(TsChannel channel, {required bool up}) async {
     final conn = ref.read(tsConnectionProvider);
     final siblings = _channelSiblings(channel);
@@ -1180,10 +1180,10 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                   ownClientId: conn.ownClientId,
                   onClientDrop: _onClientDrop,
                   useLinkedListOrder: conn.isTs3,
-                  rtmpStreams: conn.isUnivox
+                  rtmpStreams: conn.isVoxCore
                       ? RtmpService.instance.streamsByChannel
                       : const {},
-                  onChannelStreamTap: conn.isUnivox
+                  onChannelStreamTap: conn.isVoxCore
                       ? _watchChannelStream
                       : null,
                   // Tapping yourself opens the same voice settings as
@@ -2003,7 +2003,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
   String _recordingBaseName() {
     final n = DateTime.now();
     String p2(int v) => v.toString().padLeft(2, '0');
-    return 'NEk0_${n.year}${p2(n.month)}${p2(n.day)}_${p2(n.hour)}${p2(n.minute)}${p2(n.second)}';
+    return 'Univox_${n.year}${p2(n.month)}${p2(n.day)}_${p2(n.hour)}${p2(n.minute)}${p2(n.second)}';
   }
 
   /// mm:ss (or h:mm:ss) for the recording status lines.

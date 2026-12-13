@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/models/client.dart';
+import 'package:univox/models/client.dart';
 
 void main() {
   group('TsClient.fromJson', () {

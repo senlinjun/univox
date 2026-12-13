@@ -9,15 +9,15 @@ crate-type = ["cdylib"]
 [dependencies]
 # Protocol/session engine (replaces the vendored tsclientlib): unified
 # voice-platform library with a TS3 driver, pinned by rev. `default-features
-# = false` keeps out univox's `voice` feature (its audiopus codec) — Nek0
+# = false` keeps out VoxCore's `voice` feature (its audiopus codec) — Univox
 # runs its own Opus via opus-rs, and two static libopus builds cannot link
 # into one cdylib (and audiopus_sys wants cmake on Android).
-univox-core = { git = "https://github.com/senlinjun/voxcore.git" }
-univox-proto = { git = "https://github.com/senlinjun/voxcore.git" }
-univox-client = { git = "https://github.com/senlinjun/voxcore.git", default-features = false }
-univox-rtmp = { git = "https://github.com/senlinjun/voxcore.git" }
-# Restored TS3 driver crates (pinned pre-Univox-rewrite) so NEk0 supports
-# both classic TeamSpeak 3 servers and self-hosted Univox servers.
+voxcore-core = { git = "https://github.com/senlinjun/voxcore.git" }
+voxcore-proto = { git = "https://github.com/senlinjun/voxcore.git" }
+voxcore-client = { git = "https://github.com/senlinjun/voxcore.git", default-features = false }
+voxcore-rtmp = { git = "https://github.com/senlinjun/voxcore.git" }
+# Restored TS3 driver crates (pinned pre-VoxCore-rewrite) so Univox supports
+# both classic TeamSpeak 3 servers and self-hosted VoxCore servers.
 univox-core-ts3 = { package = "univox-core", git = "https://github.com/senlinjun/univox.git", rev = "3755ba03b1923530ec83301b8aac3b0154461f87" }
 univox-ts3 = { git = "https://github.com/senlinjun/univox.git", rev = "3755ba03b1923530ec83301b8aac3b0154461f87", default-features = false }
 univox-ts3-proto = { git = "https://github.com/senlinjun/univox.git", rev = "3755ba03b1923530ec83301b8aac3b0154461f87" }

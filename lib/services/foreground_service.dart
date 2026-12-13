@@ -11,7 +11,7 @@ import 'package:window_manager/window_manager.dart';
 /// desktop gets [saveToDownloads] (system Downloads directory) and
 /// [notify] (system toasts), everything else is a no-op.
 class ForegroundService {
-  static const _channel = MethodChannel('com.senlinjun.nek0/service');
+  static const _channel = MethodChannel('com.senlinjun.univox/service');
 
   static bool get _isAndroid => Platform.isAndroid;
 
@@ -187,7 +187,7 @@ class ForegroundService {
       final downloads = await getDownloadsDirectory();
       if (downloads == null) return null;
       final segments = <String>[downloads.path];
-      for (final s in (relativeDir ?? 'NEk0').split('/')) {
+      for (final s in (relativeDir ?? 'Univox').split('/')) {
         if (s.isNotEmpty && s != '.' && s != '..') segments.add(s);
       }
       segments.add(_freeFileName(Directory(segments.join('/')), displayName));

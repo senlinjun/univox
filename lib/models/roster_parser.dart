@@ -11,7 +11,7 @@ import 'client.dart';
 
 // The native getters report "[]" for three very different situations: not
 // connected, the roster mirror is not primed yet (the login dumps can land
-// late, and univox clears the mirror while rebuilding it around a temporary
+// late, and VoxCore clears the mirror while rebuilding it around a temporary
 // reconnect), and — in theory — a genuinely empty roster. Treating every
 // "[]" as authoritative is what let a transient empty snapshot erase the
 // channel tree on a quiet server with nothing left to repair it.

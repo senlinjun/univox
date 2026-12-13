@@ -9,7 +9,7 @@ plugins {
 }
 
 android {
-    namespace = "com.senlinjun.nek0"
+    namespace = "com.senlinjun.univox"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -40,7 +40,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.senlinjun.nek0"
+        applicationId = "com.senlinjun.univox"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

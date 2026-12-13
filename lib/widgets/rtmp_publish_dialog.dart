@@ -9,7 +9,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../models/rtmp_stream.dart';
 import '../services/rtmp_service.dart';
 
-/// Maps Univox RTMP control error codes (`4096..4100`) to localized messages.
+/// Maps VoxCore RTMP control error codes (`4096..4100`) to localized messages.
 String rtmpErrorMessage(AppLocalizations al, int? code, String? fallback) {
   switch (code) {
     case RtmpErrorCodes.streamAlreadyActive:

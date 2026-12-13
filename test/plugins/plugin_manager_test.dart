@@ -5,9 +5,9 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:NEk0/plugins/plugin_manager.dart';
-import 'package:NEk0/plugins/plugin_native_bridge.dart';
-import 'package:NEk0/plugins/plugin_package_store.dart';
+import 'package:univox/plugins/plugin_manager.dart';
+import 'package:univox/plugins/plugin_native_bridge.dart';
+import 'package:univox/plugins/plugin_package_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakePluginNativeBridge implements PluginNativeBridge {
@@ -83,7 +83,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    tempDir = await Directory.systemTemp.createTemp('nek0_pm_test_');
+    tempDir = await Directory.systemTemp.createTemp('univox_pm_test_');
     final docsDir = Directory('${tempDir.path}/docs')..createSync();
     fakeBridge = FakePluginNativeBridge();
     store = PluginPackageStore(
@@ -121,11 +121,11 @@ void main() {
 
       var state = container.read(pluginManagerProvider);
       expect(state.initialized, isTrue);
-      expect(state.byId('nek0.entry_sound')?.enabled, isTrue);
-      expect(state.byId('nek0.entry_sound')?.loaded, isTrue);
-      expect(fakeBridge.loadedConfigs.containsKey('nek0.entry_sound'), isTrue);
+      expect(state.byId('univox.entry_sound')?.enabled, isTrue);
+      expect(state.byId('univox.entry_sound')?.loaded, isTrue);
+      expect(fakeBridge.loadedConfigs.containsKey('univox.entry_sound'), isTrue);
 
-      // Install a Univox-capable + all-protocol plugin with commands and UI actions.
+      // Install a VoxCore-capable + all-protocol plugin with commands and UI actions.
       final zip = _zipOf({
         'manifest.json': jsonEncode({
           'schema_version': 1,
@@ -147,7 +147,7 @@ void main() {
             {
               'name': 'stream',
               'usage': '/stream',
-              'description': 'Univox only',
+              'description': 'VoxCore only',
               'requires_capability': 'rtmp_stream',
             },
           ],
@@ -166,7 +166,7 @@ void main() {
             {'id': 'poke_hi', 'label': 'Wave', 'icon': 'waving_hand'},
           ],
         }),
-        'main.lua': 'nek0.log("info", "loaded")',
+        'main.lua': 'univox.log("info", "loaded")',
       });
       final inspected = notifier.inspectZipBytes(zip);
       await notifier.installInspected(inspected, enable: true);
@@ -178,10 +178,10 @@ void main() {
       state = container.read(pluginManagerProvider);
       expect(state.toolbarActionsFor('ts3').length, 1);
       expect(state.channelMenuActionsFor('ts3'), isEmpty);
-      expect(state.channelMenuActionsFor('univox').length, 1);
+      expect(state.channelMenuActionsFor('voxcore').length, 1);
       expect(state.clientMenuActionsFor('ts3').length, 1);
 
-      // Slash command filtering: /stream hidden on TS3, available on Univox.
+      // Slash command filtering: /stream hidden on TS3, available on VoxCore.
       final sysMsgs = <String>[];
       expect(
         notifier.tryHandleSlashCommand(
@@ -232,7 +232,7 @@ void main() {
     notifier.handleRustPluginEvent(
       {
         'type': 'plugin_host_call',
-        'plugin_id': 'nek0.entry_sound',
+        'plugin_id': 'univox.entry_sound',
         'action': 'toast',
         'payload': {'message': 'hello toast'},
       },
@@ -245,7 +245,7 @@ void main() {
     notifier.handleRustPluginEvent(
       {
         'type': 'plugin_fault',
-        'plugin_id': 'nek0.entry_sound',
+        'plugin_id': 'univox.entry_sound',
         'error': 'instruction budget exceeded',
         'disabled': true,
       },
@@ -254,7 +254,7 @@ void main() {
       onToast: toasts.add,
     );
 
-    final rec = container.read(pluginManagerProvider).byId('nek0.entry_sound')!;
+    final rec = container.read(pluginManagerProvider).byId('univox.entry_sound')!;
     expect(rec.enabled, isFalse);
     expect(rec.loaded, isFalse);
     expect(rec.faultError, 'instruction budget exceeded');

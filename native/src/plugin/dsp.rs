@@ -1,4 +1,4 @@
-//! Lock-free, zero-allocation real-time audio DSP node graph for NEk0 plugins.
+//! Lock-free, zero-allocation real-time audio DSP node graph for Univox plugins.
 //!
 //! Two targets exist:
 //! - [`DspTarget::Mic`]: runs mono at 48 kHz inside [`crate::mic_pipeline::MicPipeline`]

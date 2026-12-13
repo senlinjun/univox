@@ -1,8 +1,8 @@
-//! Channel-bound RTMP 1.0 video publisher for NEk0.
+//! Channel-bound RTMP 1.0 video publisher for Univox.
 //!
 //! Supports:
 //! 1. Pure-Rust MP4 (ISO-BMFF with H.264/AVC video + optional AAC audio) and
-//!    FLV streaming via `univox_rtmp::RtmpPublisher` — works on Android,
+//!    FLV streaming via `voxcore_rtmp::RtmpPublisher` — works on Android,
 //!    Windows, and Linux without external binaries.
 //! 2. Desktop `ffmpeg` transcode fallback when a user picks another format
 //!    (e.g. MKV, WebM, MOV/HEVC) and `ffmpeg` is available on `PATH`.
@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
-use univox_rtmp::{Amf0Value, RtmpPublisher};
+use voxcore_rtmp::{Amf0Value, RtmpPublisher};
 
 static ACTIVE_PUSH_CANCEL: Lazy<Mutex<Option<watch::Sender<bool>>>> =
     Lazy::new(|| Mutex::new(None));
@@ -511,7 +511,7 @@ async fn stream_flv_file(
                 18 => {
                     // Forward metadata frame directly as AMF0 data payload if needed;
                     // extract onMetaData properties or pass raw if already formatted.
-                    if let Ok(vals) = univox_rtmp::amf0::decode_values(&payload) {
+                    if let Ok(vals) = voxcore_rtmp::amf0::decode_values(&payload) {
                         if let Some(Amf0Value::EcmaArray(props)) =
                             vals.iter().find(|v| matches!(v, Amf0Value::EcmaArray(_)))
                         {
@@ -1242,7 +1242,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use std::io::Write;
-    use univox_rtmp::{MediaKind, PlayGrant, PublishGrant, RtmpAuthHandler, RtmpServer, RtmpSubscriber, StreamHub};
+    use voxcore_rtmp::{MediaKind, PlayGrant, PublishGrant, RtmpAuthHandler, RtmpServer, RtmpSubscriber, StreamHub};
 
     fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(8 + body.len());
@@ -1412,7 +1412,7 @@ mod tests {
     #[test]
     fn mp4_demuxer_parses_avc_and_aac_tracks() {
         let dir = std::env::temp_dir();
-        let path = dir.join(format!("nek0_test_{}.mp4", univox_proto::random_token(6)));
+        let path = dir.join(format!("univox_test_{}.mp4", voxcore_proto::random_token(6)));
         let bytes = build_synthetic_mp4();
         File::create(&path).unwrap().write_all(&bytes).unwrap();
 
@@ -1438,7 +1438,7 @@ mod tests {
     #[test]
     fn flv_demuxer_parses_extended_timestamps() {
         let dir = std::env::temp_dir();
-        let path = dir.join(format!("nek0_test_{}.flv", univox_proto::random_token(6)));
+        let path = dir.join(format!("univox_test_{}.flv", voxcore_proto::random_token(6)));
         let mut flv = Vec::new();
         flv.extend_from_slice(b"FLV\x01\x05\x00\x00\x00\x09");
         flv.extend_from_slice(&0u32.to_be_bytes()); // prev tag 0
@@ -1509,7 +1509,7 @@ mod tests {
         let addr = srv.local_addr();
 
         let dir = std::env::temp_dir();
-        let path = dir.join(format!("nek0_e2e_{}.mp4", univox_proto::random_token(6)));
+        let path = dir.join(format!("univox_e2e_{}.mp4", voxcore_proto::random_token(6)));
         File::create(&path)
             .unwrap()
             .write_all(&build_synthetic_mp4())

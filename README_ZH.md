@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="resource/logo.png" alt="NEk0 logo" width="128" height="128">
+  <img src="resource/logo.png" alt="Univox logo" width="128" height="128">
 </p>
 
-<h1 align="center">NEk0</h1>
+<h1 align="center">Univox</h1>
 <p align="center">基于 Flutter &amp; Rust 构建的 TeamSpeak 3 客户端（Android / Windows / Linux）</p>
 
 <p align="center">
   <a href="README.md">English</a> ·
-  <a href="https://github.com/senlinjun/univox">univox</a>
+  <a href="https://github.com/senlinjun/voxcore">VoxCore</a>
 </p>
 
 ---
@@ -36,7 +36,7 @@
 | 层 | 技术栈 |
 |---|---|
 | UI | Flutter (Dart) + Riverpod |
-| 协议与编解码 | Rust ([univox](https://github.com/senlinjun/univox), `opus-rs`) |
+| 协议与编解码 | Rust ([VoxCore](https://github.com/senlinjun/voxcore), `opus-rs`) |
 | 播放 | Rust（`cpal` — 持续输出流，空闲时输出静音） |
 | 麦克风采集 | Android：Kotlin（`AudioRecord`）→ EventChannel → Dart → FFI → Rust<br>Windows/Linux：Rust（`cpal` 输入流）→ 编码发送管线 |
 | 后台保活 | `KeepAliveService`（前台服务 + `MediaSession`，仅 Android） |
@@ -46,7 +46,7 @@ Flutter (Dart)                  Rust (Native .so)
 ─────────────                  ─────────────────
 lib/services/ts_ffi.dart  ←FFI→  native/src/api.rs
 lib/services/audio_service.dart  native/src/lib.rs
-lib/models/ts_state.dart         (univox + opus-rs + tokio)
+lib/models/ts_state.dart         (VoxCore + opus-rs + tokio)
 
 Kotlin（仅 Android）
 ───────────────────
@@ -101,7 +101,7 @@ cp target/x86_64-linux-android/release/libtsclient.so ../android/app/src/main/jn
 sudo apt install libasound2-dev libgtk-3-dev ninja-build   # 构建依赖
 python3 pre_build.py linux     # 在宿主机构建 Rust 核心，产物进 native/prebuilt/linux/
 flutter build linux --release  # 产物：build/linux/x64/release/bundle/
-./build/linux/x64/release/bundle/nek0
+./build/linux/x64/release/bundle/univox
 ```
 
 Linux 的 CMake 打包步骤会把 `native/prebuilt/linux/libtsclient.so` 安装到
@@ -112,10 +112,10 @@ Linux 的 CMake 打包步骤会把 `native/prebuilt/linux/libtsclient.so` 安装
 ```powershell
 python3 pre_build.py windows   # 构建 tsclient.dll 到 native/prebuilt/windows/（仅 Windows 宿主机）
 flutter build windows --release
-build\windows\x64\runner\Release\nek0.exe
+build\windows\x64\runner\Release\univox.exe
 ```
 
-CMake 构建会把 `tsclient.dll` 拷到 `nek0.exe` 旁，运行时 `ts_ffi.dart` 从该路径加载。
+CMake 构建会把 `tsclient.dll` 拷到 `univox.exe` 旁，运行时 `ts_ffi.dart` 从该路径加载。
 
 ## 调试
 
@@ -124,7 +124,7 @@ adb logcat | grep flutter          # Flutter 日志
 adb logcat | grep RustStdouterr    # Rust 日志
 adb logcat | grep -E "cpal|opus"   # 音频日志
 adb shell dumpsys media_session    # 媒体会话状态（后台保活）
-adb shell dumpsys activity services com.senlinjun.nek0  # 前台服务状态
+adb shell dumpsys activity services com.senlinjun.univox  # 前台服务状态
 ```
 
 ## 权限
@@ -217,7 +217,7 @@ my-pack.zip
 ## 项目结构
 
 ```
-Nek0/
+Univox/
 ├── android/app/src/main/
 │   ├── jniLibs/                    # 预编译 .so（gitignore，由 pre_build.py 构建）
 │   ├── kotlin/.../MainActivity.kt  # 麦克风采集 (AudioRecord)、平台通道
@@ -233,7 +233,7 @@ Nek0/
 ├── linux/                          # Flutter Linux runner（打包 native/prebuilt/linux/）
 ├── windows/                        # Flutter Windows runner（打包 native/prebuilt/windows/）
 ├── native/                         # Rust
-│   ├── Cargo.toml                  # univox-core/ts3/ts3-proto(git,锁定 rev)
+│   ├── Cargo.toml                  # voxcore-core/ts3/ts3-proto(git,锁定 rev)
 │   ├── prebuilt/                   # 桌面端产物（gitignore，由 pre_build.py 构建）
 │   └── src/
 │       ├── lib.rs                  # 状态、类型、命令队列
@@ -253,4 +253,4 @@ Nek0/
 
 ## 许可证
 
-仅供学习交流使用。[univox](https://github.com/senlinjun/univox) 及其依赖保留各自许可证。
+仅供学习交流使用。[VoxCore](https://github.com/senlinjun/voxcore) 及其依赖保留各自许可证。

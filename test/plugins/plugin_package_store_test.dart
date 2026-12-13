@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:NEk0/plugins/plugin_package_store.dart';
+import 'package:univox/plugins/plugin_package_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Uint8List _buildZip(Map<String, String> files) {
@@ -24,7 +24,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    tempDir = await Directory.systemTemp.createTemp('nek0_store_test_');
+    tempDir = await Directory.systemTemp.createTemp('univox_store_test_');
     docsDir = Directory('${tempDir.path}/docs')..createSync(recursive: true);
     pluginsDir = Directory('${docsDir.path}/plugins');
     store = PluginPackageStore(
@@ -59,7 +59,7 @@ void main() {
           'entry': 'main.lua',
           'permissions': ['commands'],
         }),
-        'MyPlugin/main.lua': 'nek0.log("info", "v1")',
+        'MyPlugin/main.lua': 'univox.log("info", "v1")',
       });
 
       final installed = await store.installZipBytes(zip);
@@ -84,7 +84,7 @@ void main() {
           'version': '2.0.0',
           'entry': 'main.lua',
         }),
-        'main.lua': 'nek0.log("info", "v2")',
+        'main.lua': 'univox.log("info", "v2")',
       });
       await store.installZipBytes(zipV2);
       expect(File('${installed.dirPath}/data/clip.wav').existsSync(), isTrue);
@@ -176,11 +176,11 @@ void main() {
 
       final list = await store.listInstalled();
       expect(list.length, 1);
-      expect(list.single.manifest.id, 'nek0.entry_sound');
+      expect(list.single.manifest.id, 'univox.entry_sound');
       expect(list.single.bundled, isTrue);
 
       final prefs = await SharedPreferences.getInstance();
-      final cfg = PluginPackageStore.loadConfigSync(prefs, 'nek0.entry_sound');
+      final cfg = PluginPackageStore.loadConfigSync(prefs, 'univox.entry_sound');
       expect(cfg['sound_file'], 'data/sound_file.wav');
       expect(cfg['sound_file_name'], 'airhorn.wav');
       expect(cfg['local_echo'], isFalse);
@@ -190,18 +190,18 @@ void main() {
       );
       expect(
         prefs.getStringList(PluginPackageStore.enabledIdsKey),
-        isNot(contains('nek0.entry_sound')),
+        isNot(contains('univox.entry_sound')),
       );
 
       // Uninstalling bundled plugin prevents automatic re-seeding unless forced.
-      await store.uninstall('nek0.entry_sound');
+      await store.uninstall('univox.entry_sound');
       await store.seedBundledPlugins();
       expect(await store.listInstalled(), isEmpty);
 
       await store.seedBundledPlugins(force: true);
       expect(
         (await store.listInstalled()).single.manifest.id,
-        'nek0.entry_sound',
+        'univox.entry_sound',
       );
     },
   );

@@ -1,7 +1,7 @@
 /// Default port constants for a TeamSpeak 3 server, per
 /// https://support.teamspeak.com/hc/en-us/articles/360002712257-Which-ports-does-the-TeamSpeak-3-server-use
 class ServerPorts {
-  /// Voice (voice) port, UDP. This is the port the NEk0 client actually
+  /// Voice (voice) port, UDP. This is the port the Univox client actually
   /// connects to.
   static const int voice = 9987;
 
@@ -21,19 +21,19 @@ class ServerPorts {
 /// Wire backend protocol used to connect to a [Server].
 enum ServerProtocol {
   ts3,
-  univox,
+  voxcore,
   auto;
 
   String get wireValue => switch (this) {
     ServerProtocol.ts3 => 'ts3',
-    ServerProtocol.univox => 'univox',
+    ServerProtocol.voxcore => 'voxcore',
     ServerProtocol.auto => 'auto',
   };
 
   /// Defaults missing or unknown saved values to [ServerProtocol.ts3] so
   /// pre-dual-protocol server bookmarks keep connecting to TS3.
   static ServerProtocol fromString(String? value) => switch (value?.trim()) {
-    'univox' => ServerProtocol.univox,
+    'voxcore' || 'univox' => ServerProtocol.voxcore,
     'auto' => ServerProtocol.auto,
     _ => ServerProtocol.ts3,
   };
@@ -95,12 +95,12 @@ class Server {
     protocol: protocol ?? this.protocol,
   );
 
-  /// Address with the custom voice port embedded. univox's address parser
+  /// Address with the custom voice port embedded. VoxCore's address parser
   /// (`univox_ts3::address::parse`) natively understands `host:port`,
   /// `1.2.3.4:port` and `[::1]:port`, so the
   /// voice port only takes effect once it is part of the string we hand to the
   /// connection. The other ports are kept for reference and are not used by
-  /// the NEk0 voice connection.
+  /// the Univox voice connection.
   String get connectAddress {
     final voice = voicePort;
     if (voice == null || voice == ServerPorts.voice) return address;

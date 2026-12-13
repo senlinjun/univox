@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/l10n/generated/app_localizations.dart';
-import 'package:NEk0/widgets/ts_rich_text.dart';
+import 'package:univox/l10n/generated/app_localizations.dart';
+import 'package:univox/widgets/ts_rich_text.dart';
 
 /// Widget tests for the link-tap path. The chat panel rebuilds frequently
 /// while connected (mic RMS every 50ms, poll-driven roster refreshes), so

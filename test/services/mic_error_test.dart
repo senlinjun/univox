@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/services/mic_error.dart';
+import 'package:univox/services/mic_error.dart';
 
 void main() {
   group('classifyMicError', () {

@@ -245,7 +245,7 @@ class PluginManagerScreen extends ConsumerWidget {
     try {
       file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['zip', 'nek0plugin'],
+        allowedExtensions: ['zip', 'univoxplugin'],
       );
     } catch (_) {
       file = null;

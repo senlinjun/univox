@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/services/recording_service.dart';
+import 'package:univox/services/recording_service.dart';
 
 void main() {
   group('RecordingStatus.fromJson', () {

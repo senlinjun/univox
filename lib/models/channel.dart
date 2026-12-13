@@ -110,7 +110,7 @@ class TsChannel {
   /// - [linkedList] = `true` (TeamSpeak 3): each channel's `order` is the id
   ///   of the sibling it comes AFTER. Walks from chain heads along pointers;
   ///   any cyclic/dangling tail is sorted by `(order, id)`.
-  /// - [linkedList] = `false` (Univox): numeric sort by `(order, id)`.
+  /// - [linkedList] = `false` (VoxCore): numeric sort by `(order, id)`.
   static List<TsChannel> resolveOrder(
     List<TsChannel> siblings, {
     bool linkedList = true,

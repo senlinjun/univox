@@ -1,4 +1,4 @@
-//! Sandboxed Lua 5.4 runtime (`mlua`) for NEk0 dynamic plugin packages.
+//! Sandboxed Lua 5.4 runtime (`mlua`) for Univox dynamic plugin packages.
 //!
 //! Each enabled plugin runs in its own isolated Lua VM with:
 //! - Safe standard libraries only (`BASE | TABLE | STRING | MATH | UTF8`)
@@ -6,7 +6,7 @@
 //! - 16 MB memory ceiling (`set_memory_limit`)
 //! - Per-invocation instruction budget enforced via `every_nth_instruction`
 //! - Auto-disable circuit breaker after `MAX_CONSECUTIVE_FAULTS` failures
-//! - Explicit capability/permission enforcement on every `nek0.*` API call
+//! - Explicit capability/permission enforcement on every `univox.*` API call
 //! - Scoped zero-copy `PcmBuffer` UserData for `on_mic_pcm` DSP hooks
 
 use crate::plugin::dsp::{self, DspNodeConfig, DspTarget};
@@ -203,8 +203,8 @@ impl LuaPluginInner {
             has_mic_pcm: false,
         }));
 
-        install_nek0_api(&lua, &shared, &handlers_key, &timers_key)
-            .map_err(|e| format!("failed to install nek0 api: {e}"))?;
+        install_univox_api(&lua, &shared, &handlers_key, &timers_key)
+            .map_err(|e| format!("failed to install univox api: {e}"))?;
 
         instr_budget.store(EVENT_INSTR_BUDGET, Ordering::Relaxed);
         lua.load(&source)
@@ -391,27 +391,27 @@ fn check_rate_limit(timestamps: &mut VecDeque<Instant>, limit: usize) -> bool {
     true
 }
 
-fn install_nek0_api(
+fn install_univox_api(
     lua: &Lua,
     shared: &Arc<Mutex<SharedPluginState>>,
     handlers_key: &RegistryKey,
     timers_key: &RegistryKey,
 ) -> mlua::Result<()> {
-    let nek0 = lua.create_table()?;
+    let univox = lua.create_table()?;
 
-    // nek0.plugin
+    // univox.plugin
     {
         let s = shared.lock();
         let meta = lua.create_table()?;
         meta.set("id", s.id.as_str())?;
         meta.set("version", s.version.as_str())?;
-        nek0.set("plugin", meta)?;
+        univox.set("plugin", meta)?;
     }
 
-    // nek0.log(level, msg)
+    // univox.log(level, msg)
     {
         let s = Arc::clone(shared);
-        nek0.set(
+        univox.set(
             "log",
             lua.create_function(move |_, (level, msg): (String, String)| {
                 let id = s.lock().id.clone();
@@ -421,7 +421,7 @@ fn install_nek0_api(
         )?;
     }
 
-    // nek0.config
+    // univox.config
     {
         let cfg_tbl = lua.create_table()?;
         let s1 = Arc::clone(shared);
@@ -445,10 +445,10 @@ fn install_nek0_api(
                 lua.to_value(&val)
             })?,
         )?;
-        nek0.set("config", cfg_tbl)?;
+        univox.set("config", cfg_tbl)?;
     }
 
-    // nek0.on(event, fn)
+    // univox.on(event, fn)
     {
         let s = Arc::clone(shared);
         let h_id = handlers_key.id();
@@ -456,7 +456,7 @@ fn install_nek0_api(
         // We can read from a hidden closure table created right here!
         let _ = h_id;
         let handlers_tbl: Table = lua.registry_value(handlers_key)?;
-        nek0.set(
+        univox.set(
             "on",
             lua.create_function(move |lua, (event, func): (String, mlua::Function)| {
                 if event == "mic_pcm" {
@@ -486,7 +486,7 @@ fn install_nek0_api(
         )?;
     }
 
-    // nek0.state
+    // univox.state
     {
         let st_tbl = lua.create_table()?;
         st_tbl.set(
@@ -547,10 +547,10 @@ fn install_nek0_api(
                 lua.to_value(&clients)
             })?,
         )?;
-        nek0.set("state", st_tbl)?;
+        univox.set("state", st_tbl)?;
     }
 
-    // nek0.chat
+    // univox.chat
     {
         fn send_chat_msg(
             shared: &Arc<Mutex<SharedPluginState>>,
@@ -671,10 +671,10 @@ fn install_nek0_api(
                 Ok((true, None))
             })?,
         )?;
-        nek0.set("chat", chat_tbl)?;
+        univox.set("chat", chat_tbl)?;
     }
 
-    // nek0.client
+    // univox.client
     {
         let client_tbl = lua.create_table()?;
         let s_poke = Arc::clone(shared);
@@ -787,13 +787,13 @@ fn install_nek0_api(
             })?,
         )?;
 
-        nek0.set("client", client_tbl)?;
+        univox.set("client", client_tbl)?;
     }
 
-    // nek0.notify / nek0.toast
+    // univox.notify / univox.toast
     {
         let s_n = Arc::clone(shared);
-        nek0.set(
+        univox.set(
             "notify",
             lua.create_function(move |_, (title, body): (String, String)| {
                 let id = {
@@ -816,7 +816,7 @@ fn install_nek0_api(
         )?;
 
         let s_t = Arc::clone(shared);
-        nek0.set(
+        univox.set(
             "toast",
             lua.create_function(move |_, msg: String| {
                 let id = {
@@ -839,7 +839,7 @@ fn install_nek0_api(
         )?;
     }
 
-    // nek0.audio
+    // univox.audio
     {
         let audio_tbl = lua.create_table()?;
         let s_inj = Arc::clone(shared);
@@ -1029,10 +1029,10 @@ fn install_nek0_api(
             })?,
         )?;
 
-        nek0.set("audio", audio_tbl)?;
+        univox.set("audio", audio_tbl)?;
     }
 
-    // nek0.timer
+    // univox.timer
     {
         let timer_tbl = lua.create_table()?;
         let timers_after_tbl: Table = lua.registry_value(timers_key)?;
@@ -1078,10 +1078,10 @@ fn install_nek0_api(
                 }
             })?,
         )?;
-        nek0.set("timer", timer_tbl)?;
+        univox.set("timer", timer_tbl)?;
     }
 
-    // nek0.json
+    // univox.json
     {
         let json_tbl = lua.create_table()?;
         json_tbl.set(
@@ -1104,10 +1104,10 @@ fn install_nek0_api(
                 Err(e) => Ok((Value::Nil, Some(format!("json decode error: {e}")))),
             })?,
         )?;
-        nek0.set("json", json_tbl)?;
+        univox.set("json", json_tbl)?;
     }
 
-    lua.globals().set("nek0", nek0)?;
+    lua.globals().set("univox", univox)?;
     Ok(())
 }
 
@@ -1120,7 +1120,7 @@ mod tests {
 
     fn make_temp_plugin(name: &str, lua_code: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "nek0_test_{name}_{}",
+            "univox_test_{name}_{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -1159,7 +1159,7 @@ mod tests {
         let dir = make_temp_plugin(
             "loop",
             r#"
-            nek0.on("command", function(ctx)
+            univox.on("command", function(ctx)
                 while true do end
             end)
             "#,
@@ -1218,35 +1218,35 @@ mod tests {
         let _g = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut st = STATE.lock();
-            st.active_protocol = "univox".to_string();
+            st.active_protocol = "voxcore".to_string();
             st.pending_events.clear();
         }
 
         let dir = make_temp_plugin(
             "full",
             r#"
-            local ok, err = nek0.client.poke(1, "hi")
+            local ok, err = univox.client.poke(1, "hi")
             assert(ok == false and err == "permission_denied", "poke must be denied")
 
-            assert(nek0.state.protocol() == "univox")
-            assert(nek0.state.has_capability("rtmp_stream") == true)
-            assert(nek0.state.has_capability("privilege_key") == false)
+            assert(univox.state.protocol() == "voxcore")
+            assert(univox.state.has_capability("rtmp_stream") == true)
+            assert(univox.state.has_capability("privilege_key") == false)
 
-            local s, jerr = nek0.json.encode({ a = 42, b = nek0.config.get("greeting") })
+            local s, jerr = univox.json.encode({ a = 42, b = univox.config.get("greeting") })
             assert(jerr == nil and s ~= nil)
-            local dec, derr = nek0.json.decode(s)
+            local dec, derr = univox.json.decode(s)
             assert(derr == nil and dec.a == 42 and dec.b == "yo")
 
-            nek0.on("command", function(ctx)
+            univox.on("command", function(ctx)
                 if ctx.command == "hello" then
-                    nek0.log("info", "cmd:" .. (ctx.args or ""))
-                    nek0.chat.system_message("channel", "hi " .. (ctx.args or ""))
+                    univox.log("info", "cmd:" .. (ctx.args or ""))
+                    univox.chat.system_message("channel", "hi " .. (ctx.args or ""))
                     return true
                 end
                 return false
             end)
 
-            nek0.on("mic_pcm", function(buf)
+            univox.on("mic_pcm", function(buf)
                 assert(buf:len() == 960)
                 buf:scale(0.5)
                 buf:set(1, 0.25)
@@ -1260,7 +1260,7 @@ mod tests {
             dir.to_str().unwrap(),
             "main.lua",
             r#"["commands","audio.dsp"]"#,
-            r#"["univox"]"#,
+            r#"["voxcore"]"#,
             r#"{"greeting":"yo"}"#,
         )
         .unwrap();
@@ -1294,7 +1294,7 @@ mod tests {
 
     #[test]
     fn path_traversal_rejected() {
-        let base = Path::new("/tmp/nek0_plug");
+        let base = Path::new("/tmp/univox_plug");
         assert!(resolve_plugin_path(base, "../secret.wav").is_err());
         assert!(resolve_plugin_path(base, "/etc/passwd").is_err());
         assert!(resolve_plugin_path(base, "assets\\beep.wav").is_ok());

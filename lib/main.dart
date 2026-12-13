@@ -32,7 +32,7 @@ Future<void> main() async {
     // desktop session without a notification service must not block startup.
     try {
       await localNotifier.setup(
-        appName: 'NEk0',
+        appName: 'Univox',
         shortcutPolicy: ShortcutPolicy.requireCreate,
       );
     } catch (e) {

@@ -2,14 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/services/foreground_service.dart';
+import 'package:univox/services/foreground_service.dart';
 
 void main() {
   late Directory tmpDir;
   late File src;
 
   setUp(() async {
-    tmpDir = await Directory.systemTemp.createTemp('nek0_save_test_');
+    tmpDir = await Directory.systemTemp.createTemp('univox_save_test_');
     src = File('${tmpDir.path}/src.bin');
     await src.writeAsBytes([1, 2, 3]);
   });

@@ -16,7 +16,7 @@ DynamicLibrary _loadLib() {
     return DynamicLibrary.open('tsclient.dll');
   }
   if (Platform.isLinux) {
-    // The Flutter Linux bundle lays out: <bundle>/nek0 + <bundle>/lib/.
+    // The Flutter Linux bundle lays out: <bundle>/univox + <bundle>/lib/.
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     return DynamicLibrary.open('$exeDir/lib/libtsclient.so');
   }

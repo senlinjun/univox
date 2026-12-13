@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "id": "nek0.entry_sound",
+  "id": "univox.entry_sound",
   "name": "Entry Sound",
   "version": "1.0.0",
-  "author": "NEk0",
+  "author": "Univox",
   "description": "Broadcast a custom WAV clip into your channel right after connecting to a server.",
   "entry": "main.lua",
   "protocols": ["*"],

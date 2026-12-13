@@ -2160,7 +2160,7 @@ async fn handle_command(
                 token,
                 ok: false,
                 ticket: None,
-                error: Some("RTMP streaming requires a Univox server".into()),
+                error: Some("RTMP streaming requires a VoxCore server".into()),
                 error_code: Some(4099),
             });
         }
@@ -2168,7 +2168,7 @@ async fn handle_command(
             STATE.lock().pending_events.push_back(TsEvent::RtmpOp {
                 token,
                 ok: false,
-                error: Some("RTMP streaming requires a Univox server".into()),
+                error: Some("RTMP streaming requires a VoxCore server".into()),
             });
         }
         Command::FtList { cid, path, password, token } => {

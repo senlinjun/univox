@@ -42,7 +42,7 @@
   "guideMemberActionsTitle": "Member actions",
   "guideMemberActionsDesc": "Tap someone to adjust volume, poke or kick; tap your own name for voice settings.",
   "keepAliveTitle": "Background Keep-Alive",
-  "keepAliveBody": "To stay online in the background like a music player, allow NEk0 to run in the background in system settings:\n\u2022 Battery \u2192 ignore battery optimizations (we will open it)\n\u2022 Auto-start: allow NEk0 to auto-start\n\u2022 Background power management: allow background running",
+  "keepAliveBody": "To stay online in the background like a music player, allow Univox to run in the background in system settings:\n\u2022 Battery \u2192 ignore battery optimizations (we will open it)\n\u2022 Auto-start: allow Univox to auto-start\n\u2022 Background power management: allow background running",
   "talking": "Talking",
   "volume": "Volume",
 
@@ -276,13 +276,13 @@
   "invalidPort": "Ports must be numbers between 1 and 65535.",
 
   "updateAvailable": "Update available",
-  "updateAvailableBody": "NEk0 {version} is available.\n\nDownload and install it now?",
+  "updateAvailableBody": "Univox {version} is available.\n\nDownload and install it now?",
   "@updateAvailableBody": {
     "placeholders": {
       "version": { "type": "String" }
     }
   },
-  "updatingNek0": "Updating NEk0",
+  "updatingUnivox": "Updating Univox",
   "downloading": "Downloading\u2026 {percent}%",
   "@downloading": {
     "placeholders": {
@@ -524,15 +524,15 @@
   "closeActionAsk": "Ask every time",
   "closeActionHide": "Hide to tray",
   "closeActionExit": "Quit the app",
-  "closeDialogTitle": "Close NEk0",
-  "closeDialogBody": "Do you want to quit NEk0, or keep it running in the system tray?",
-  "closeDialogConnectedBody": "You are still connected \u2014 quitting will leave the server. You can also keep NEk0 running in the tray.",
+  "closeDialogTitle": "Close Univox",
+  "closeDialogBody": "Do you want to quit Univox, or keep it running in the system tray?",
+  "closeDialogConnectedBody": "You are still connected \u2014 quitting will leave the server. You can also keep Univox running in the tray.",
   "closeDialogQuit": "Quit",
   "closeDialogHide": "Hide to tray",
   "closeDialogDontAskAgain": "Don't ask again",
-  "trayMenuShow": "Show NEk0",
+  "trayMenuShow": "Show Univox",
   "trayMenuDisconnect": "Disconnect",
-  "trayMenuQuit": "Quit NEk0",
+  "trayMenuQuit": "Quit Univox",
   "recordingTitle": "Recording",
   "recordingLive": "REC",
   "recordingStopped": "Stopped",
@@ -577,7 +577,7 @@
   },
   "recordingBacktrack": "Backtrack recording",
   "recordingSaveDir": "Save location",
-  "recordingSaveDirDefault": "Default (Downloads/NEk0/Recordings)",
+  "recordingSaveDirDefault": "Default (Downloads/Univox/Recordings)",
   "recordingSaveDirPick": "Choose…",
   "recordingSaveDirReset": "Reset",
   "minutesCount": "{n} min",
@@ -671,7 +671,7 @@
   "serverProtocol": "Server protocol",
   "protocolAuto": "Auto",
   "protocolTs3": "TeamSpeak 3",
-  "protocolUnivox": "Univox",
+  "protocolVoxCore": "VoxCore",
   "pluginsTitle": "Plugins",
   "pluginsManage": "Manage plugins",
   "pluginsCountSummary": "{enabled} enabled · {total} installed",
@@ -685,7 +685,7 @@
   "pluginsRestoreBundled": "Restore bundled plugins",
   "pluginsRestored": "Bundled plugins restored",
   "pluginsEmpty": "No plugins installed",
-  "pluginsEmptyHint": "Import a .zip plugin package to extend NEk0.",
+  "pluginsEmptyHint": "Import a .zip plugin package to extend Univox.",
   "pluginBundledBadge": "Bundled",
   "pluginActiveStatus": "Running",
   "pluginDisabledStatus": "Disabled",

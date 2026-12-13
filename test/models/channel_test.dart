@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/models/channel.dart';
+import 'package:univox/models/channel.dart';
 
 TsChannel ch(int id, {int parentId = 0, int order = 0}) =>
     TsChannel(id: id, name: 'c$id', parentId: parentId, order: order);
@@ -30,7 +30,7 @@ void main() {
       expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [5, 8, 3, 2]);
     });
 
-    test('orders Univox siblings numerically by (order, id)', () {
+    test('orders VoxCore siblings numerically by (order, id)', () {
       final siblings = [
         ch(9, order: 2),
         ch(5, order: 0),

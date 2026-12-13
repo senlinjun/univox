@@ -122,10 +122,10 @@ class RecordingService extends ChangeNotifier {
   bool get recording => _recording;
 
   /// Temp directory the Rust core auto-saves an interrupted recording into.
-  static const _autoSaveDirName = 'nek0_recordings';
+  static const _autoSaveDirName = 'univox_recordings';
 
   /// Persisted save location for exported recordings: '' = the default
-  /// Downloads/NEk0/Recordings. Android stores a SAF tree URI, desktop an
+  /// Downloads/Univox/Recordings. Android stores a SAF tree URI, desktop an
   /// absolute directory path. Written by the settings screen.
   static const prefKeySaveDir = 'recording_save_dir';
 
@@ -210,8 +210,8 @@ class RecordingService extends ChangeNotifier {
         .then((tmp) async {
           await for (final e in tmp.list()) {
             final name = e.path.split(Platform.pathSeparator).last;
-            if (name.startsWith('nek0_recording_') ||
-                name == 'nek0_recordings') {
+            if (name.startsWith('univox_recording_') ||
+                name == 'univox_recordings') {
               try {
                 await e.delete(recursive: true);
               } catch (_) {}
@@ -265,7 +265,7 @@ class RecordingService extends ChangeNotifier {
   }) async {
     final tmpDir = await getTemporaryDirectory();
     final dir =
-        '${tmpDir.path}/nek0_recording_${DateTime.now().millisecondsSinceEpoch}';
+        '${tmpDir.path}/univox_recording_${DateTime.now().millisecondsSinceEpoch}';
     // Reject early when Rust cannot even start the job (busy / no data).
     if (!TsNative.saveRecording(windowMs, mixed ? 0 : 1, dir)) {
       throw RecordingException('save not started');
@@ -342,7 +342,7 @@ class RecordingService extends ChangeNotifier {
     return ForegroundService.saveToDownloads(
       srcPath: srcPath,
       displayName: displayName,
-      relativeDir: 'NEk0/Recordings/$folder',
+      relativeDir: 'Univox/Recordings/$folder',
     );
   }
 }

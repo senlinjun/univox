@@ -124,7 +124,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get keepAliveBody =>
-      'To stay online in the background like a music player, allow NEk0 to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow NEk0 to auto-start\n• Background power management: allow background running';
+      'To stay online in the background like a music player, allow Univox to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow Univox to auto-start\n• Background power management: allow background running';
 
   @override
   String get talking => 'Talking';
@@ -577,11 +577,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String updateAvailableBody(String version) {
-    return 'NEk0 $version is available.\n\nDownload and install it now?';
+    return 'Univox $version is available.\n\nDownload and install it now?';
   }
 
   @override
-  String get updatingNek0 => 'Updating NEk0';
+  String get updatingUnivox => 'Updating Univox';
 
   @override
   String downloading(String percent) {
@@ -1106,15 +1106,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get closeActionExit => 'Quit the app';
 
   @override
-  String get closeDialogTitle => 'Close NEk0';
+  String get closeDialogTitle => 'Close Univox';
 
   @override
   String get closeDialogBody =>
-      'Do you want to quit NEk0, or keep it running in the system tray?';
+      'Do you want to quit Univox, or keep it running in the system tray?';
 
   @override
   String get closeDialogConnectedBody =>
-      'You are still connected — quitting will leave the server. You can also keep NEk0 running in the tray.';
+      'You are still connected — quitting will leave the server. You can also keep Univox running in the tray.';
 
   @override
   String get closeDialogQuit => 'Quit';
@@ -1126,13 +1126,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get closeDialogDontAskAgain => 'Don\'t ask again';
 
   @override
-  String get trayMenuShow => 'Show NEk0';
+  String get trayMenuShow => 'Show Univox';
 
   @override
   String get trayMenuDisconnect => 'Disconnect';
 
   @override
-  String get trayMenuQuit => 'Quit NEk0';
+  String get trayMenuQuit => 'Quit Univox';
 
   @override
   String get recordingTitle => 'Recording';
@@ -1202,7 +1202,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get recordingSaveDir => 'Save location';
 
   @override
-  String get recordingSaveDirDefault => 'Default (Downloads/NEk0/Recordings)';
+  String get recordingSaveDirDefault => 'Default (Downloads/Univox/Recordings)';
 
   @override
   String get recordingSaveDirPick => 'Choose…';
@@ -1383,7 +1383,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get protocolTs3 => 'TeamSpeak 3';
 
   @override
-  String get protocolUnivox => 'Univox';
+  String get protocolVoxCore => 'VoxCore';
 
   @override
   String get pluginsTitle => 'Plugins';
@@ -1409,7 +1409,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginsEmpty => 'No plugins installed';
 
   @override
-  String get pluginsEmptyHint => 'Import a .zip plugin package to extend NEk0.';
+  String get pluginsEmptyHint => 'Import a .zip plugin package to extend Univox.';
 
   @override
   String get pluginBundledBadge => 'Bundled';

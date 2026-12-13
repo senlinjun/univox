@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/models/rtmp_stream.dart';
-import 'package:NEk0/services/rtmp_service.dart';
+import 'package:univox/models/rtmp_stream.dart';
+import 'package:univox/services/rtmp_service.dart';
 
 void main() {
   group('RtmpService', () {

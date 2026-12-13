@@ -15,7 +15,7 @@ class RecordingSettingsState {
   final int backtrackMinutes;
 
   /// Export location for recordings. '' = the default
-  /// Downloads/NEk0/Recordings; on Android a SAF tree URI, on desktop an
+  /// Downloads/Univox/Recordings; on Android a SAF tree URI, on desktop an
   /// absolute directory path.
   final String saveDir;
 
@@ -70,7 +70,7 @@ class RecordingSettingsNotifier extends Notifier<RecordingSettingsState> {
   }
 
   /// Stores the user-picked recordings directory ('' restores the default
-  /// Downloads/NEk0/Recordings). Takes effect on the next export.
+  /// Downloads/Univox/Recordings). Takes effect on the next export.
   Future<void> setSaveDir(String dir) async {
     state = RecordingSettingsState(
       backtrackMinutes: state.backtrackMinutes,

@@ -11,17 +11,17 @@ import 'package:ota_update/ota_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Where to look for releases. Both point at the same repo (senlinjun/Nek0);
+/// Where to look for releases. Both point at the same repo (senlinjun/Univox);
 /// the release tag format is vx.y.z.
 enum OtaSource {
   auto('Auto'),
   github(
     'GitHub',
-    apiUrl: 'https://api.github.com/repos/senlinjun/Nek0/releases/latest',
+    apiUrl: 'https://api.github.com/repos/senlinjun/Univox/releases/latest',
   ),
   gitee(
     'Gitee',
-    apiUrl: 'https://gitee.com/api/v5/repos/senlinjun/Nek0/releases/latest',
+    apiUrl: 'https://gitee.com/api/v5/repos/senlinjun/Univox/releases/latest',
   );
 
   const OtaSource(this.label, {this.apiUrl});
@@ -163,7 +163,7 @@ class OtaService {
       final info = await PackageInfo.fromPlatform();
       final current = _parseVersion(info.version);
       final resp = await http
-          .get(Uri.parse(apiUrl), headers: {'User-Agent': 'NEk0'})
+          .get(Uri.parse(apiUrl), headers: {'User-Agent': 'Univox'})
           .timeout(const Duration(seconds: 15));
       if (resp.statusCode != 200) return null;
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -181,7 +181,7 @@ class OtaService {
   /// Download and install the APK, reporting progress via OtaEvent.
   static Stream<OtaEvent> downloadAndInstall(String apkUrl) {
     if (!isSupported) return const Stream.empty();
-    return OtaUpdate().execute(apkUrl, destinationFilename: 'nek0_update.apk');
+    return OtaUpdate().execute(apkUrl, destinationFilename: 'univox_update.apk');
   }
 
   /// Pick the release asset matching the device ABI (split-per-abi builds),
@@ -366,7 +366,7 @@ class _DownloadProgressDialogState extends State<_DownloadProgressDialog> {
     return AlertDialog(
       backgroundColor: const Color(0xFF1A1A2E),
       title: Text(
-        AppLocalizations.of(context).updatingNek0,
+        AppLocalizations.of(context).updatingUnivox,
         style: const TextStyle(color: Colors.white),
       ),
       content: Column(

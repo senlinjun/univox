@@ -256,7 +256,7 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
   Widget _buildProtocolSelector(AppLocalizations al) {
     final options = <(ServerProtocol, String)>[
       (ServerProtocol.ts3, al.protocolTs3),
-      (ServerProtocol.univox, al.protocolUnivox),
+      (ServerProtocol.voxcore, al.protocolVoxCore),
       (ServerProtocol.auto, al.protocolAuto),
     ];
     return Column(

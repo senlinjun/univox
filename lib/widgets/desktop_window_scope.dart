@@ -92,7 +92,7 @@ class _DesktopWindowScopeState extends ConsumerState<DesktopWindowScope>
       // The Linux plugin only implements setIcon/setContextMenu; the DE
       // derives the tooltip itself there.
       if (Platform.isWindows) {
-        await trayManager.setToolTip('NEk0');
+        await trayManager.setToolTip('Univox');
       }
       await _updateTrayMenu();
       _trayAvailable = true;
