@@ -186,9 +186,9 @@ checksum = "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
 
 [[package]]
 name = "byteorder"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "bytes"
@@ -2008,6 +2008,8 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "arrayvec",
+ "async-trait",
+ "bytes",
  "cpal",
  "crossbeam",
  "dashmap",
@@ -2022,7 +2024,11 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing-subscriber",
- "univox-core",
+ "univox-client",
+ "univox-core 0.1.0",
+ "univox-core 0.1.0 (git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87)",
+ "univox-proto",
+ "univox-rtmp",
  "univox-ts3",
  "univox-ts3-proto",
 ]
@@ -2040,6 +2046,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
+name = "univox-client"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "univox-core 0.1.0",
+ "univox-proto",
+ "univox-rtmp",
+]
+
+[[package]]
+name = "univox-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "univox-core"
 version = "0.1.0"
 source = "git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87#3755ba03b1923530ec83301b8aac3b0154461f87"
@@ -2050,6 +2085,36 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "univox-proto"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "base64",
+ "bytes",
+ "curve25519-dalek",
+ "eax",
+ "hkdf",
+ "rand",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "univox-rtmp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "rand",
+ "thiserror 2.0.18",
+ "tokio",
  "tracing",
 ]
 
@@ -2072,7 +2137,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "univox-core",
+ "univox-core 0.1.0 (git+https://github.com/senlinjun/univox.git?rev=3755ba03b1923530ec83301b8aac3b0154461f87)",
  "univox-ts3-proto",
 ]
 

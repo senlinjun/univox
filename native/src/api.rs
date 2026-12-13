@@ -1,15 +1,13 @@
 use crate::{
-    Command, TsChannel, TsClient, TsChannelGroup, TsEvent, TsFtEntry, TsPerm, TsServerGroup,
-    ACTIVE_CLIENT_IDS, AUDIO_DECODERS, AUDIO_DECODERS_STEREO, AUDIO_LAST_ERROR, AUDIO_STREAM,
-    CB_STATS, CLIENT_BUFFERS, CLOCK_REF, COMMAND_TX, FRAME_SIZE, FT_KIND_DOWNLOAD,
-    FT_KIND_UPLOAD, FT_TASKS, FT_TASK_SEQ, IDENTITY_STASH, JITTER_STATS, MIC_RESTART_REQUESTED,
-    MIN_SURPLUS_FRAMES, OUTPUT_PERIOD_MS, OUTPUT_RATE, OUTPUT_RESTART_REQUESTED, PLAYED_SAMPLES,
-    RUNTIME, SFX_ARMED, SFX_DEFERRED_TEARDOWN, SFX_QUEUE,
-    SFX_SUPPRESS_DISCONNECT, STATE,
-    SWIPE_DISCONNECT, TALKING_CLIENTS, TARGET_FRAMES_CEIL, TARGET_FRAMES_FLOOR, recording,
-    ENTRY_SOUND_PLAYING,
-    mic_pipeline::MIC_PIPELINE,
-    play_time_ms, publish_clock_ref,
+    Command, TsChannel, TsClient, TsEvent, TsFtEntry, TsRtmpStream,
+    TsRtmpTicket, TsServerGroup, ACTIVE_CLIENT_IDS, AUDIO_DECODERS, AUDIO_DECODERS_STEREO,
+    AUDIO_LAST_ERROR, AUDIO_STREAM, CB_STATS, CLIENT_BUFFERS, CLOCK_REF, COMMAND_TX, FRAME_SIZE,
+    FT_KIND_DOWNLOAD, FT_KIND_UPLOAD, FT_TASKS, FT_TASK_SEQ, IDENTITY_STASH, JITTER_STATS,
+    MIC_RESTART_REQUESTED, MIN_SURPLUS_FRAMES, OUTPUT_PERIOD_MS, OUTPUT_RATE,
+    OUTPUT_RESTART_REQUESTED, PLAYED_SAMPLES, RUNTIME, SFX_ARMED, SFX_DEFERRED_TEARDOWN,
+    SFX_QUEUE, SFX_SUPPRESS_DISCONNECT, STATE, SWIPE_DISCONNECT, TALKING_CLIENTS,
+    TARGET_FRAMES_CEIL, TARGET_FRAMES_FLOOR, recording, ENTRY_SOUND_PLAYING,
+    mic_pipeline::MIC_PIPELINE, play_time_ms, publish_clock_ref,
 };
 
 use futures::FutureExt;
@@ -17,22 +15,25 @@ use opus_rs::OpusDecoder;
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::io::{Read as _, Write as _};
+use std::net::SocketAddr;
 use std::os::raw::c_char;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use univox_core::connect::{ConnectOptions, InitialChannel};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use univox_client::{RtmpStreamTicket, UnivoxConnectOptions, UnivoxSession};
+use univox_core::connect::ConnectOptions;
 use univox_core::event::Event as UxEvent;
 use univox_core::event::EventStream;
 use univox_core::id::{ChannelId, MemberId};
 use univox_core::model::{
     ChannelOptions, ClientMoveReason, DisconnectReason, MemberLeftReason, MessageTarget,
-    Permanence,
+    Permanence, RtmpStreamInfo, Server as UxServer,
 };
 use univox_core::session::Session as _;
-use univox_ts3::session::{self_clid, Ts3ConnectOptions, Ts3Session};
-use univox_ts3::{FileDownload, FileUpload, SelfUpdate, Ts3Ext as _};
-use univox_ts3_proto::{hash_password, Command as Ts3Command, PacketType, RowExt, VoiceData};
+use univox_proto::{
+    read_ft_status, write_ft_handshake, DecodedS2cVoice, MemberRole, WireFileTicket,
+};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 fn to_c_str(s: String) -> *mut c_char {
@@ -50,7 +51,7 @@ pub extern "C" fn ts_free_string(s: *mut c_char) {
     }
 }
 
-fn push_diag(msg: &str) {
+pub(crate) fn push_diag(msg: &str) {
     use std::sync::atomic::AtomicU64;
     static DIAG_SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = DIAG_SEQ.fetch_add(1, Ordering::SeqCst);
@@ -60,7 +61,7 @@ fn push_diag(msg: &str) {
 }
 
 /// Extracts a human-readable message from a `catch_unwind` panic payload.
-fn panic_msg(payload: &Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn panic_msg(payload: &Box<dyn std::any::Any + Send>) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         s.to_string()
     } else if let Some(s) = payload.downcast_ref::<String>() {
@@ -72,7 +73,7 @@ fn panic_msg(payload: &Box<dyn std::any::Any + Send>) -> String {
 
 /// Runs `f` with panics contained: logs and swallows them so a handler bug
 /// cannot unwind into the event loop and kill the session.
-fn contain_panic<R>(what: &str, f: impl FnOnce() -> R) -> Option<R> {
+pub(crate) fn contain_panic<R>(what: &str, f: impl FnOnce() -> R) -> Option<R> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(v) => Some(v),
         Err(p) => {
@@ -98,7 +99,7 @@ unsafe fn cstr_to_string(p: *const c_char) -> String {
 
 /// Normalizes a remote path into the leading-slash form the TS3 file API
 /// expects ("/" root, one slash per segment).
-fn normalize_remote_path(path: &str) -> String {
+pub(crate) fn normalize_remote_path(path: &str) -> String {
     let trimmed = path.trim();
     // Collapse duplicate slashes and drop trailing ones: "//a//b/" → "/a/b".
     // Some file-area commands reject doubled slashes as an unknown path.
@@ -112,7 +113,7 @@ fn normalize_remote_path(path: &str) -> String {
 
 /// Publishes a throttled progress event for a task: at most every 256 KiB or
 /// 500 ms so a big transfer does not flood the Dart poll channel.
-fn maybe_publish_ft_progress(task_id: u32, task: &crate::FtTask, force: bool) {
+pub(crate) fn maybe_publish_ft_progress(task_id: u32, task: &crate::FtTask, force: bool) {
     let now = Instant::now();
     let should_push = {
         let mut last = task.last_event.lock();
@@ -132,67 +133,80 @@ fn maybe_publish_ft_progress(task_id: u32, task: &crate::FtTask, force: bool) {
     }
 }
 
-/// Streams an accepted download onto the local disk. Runs on the tokio
-/// runtime — `FileDownload::next_chunk` is async — and polls the
-/// cooperative cancel flag between chunks. Dropping the handle mid-transfer
-/// closes the TCP stream, which aborts the transfer server-side.
-fn spawn_download_task(task_id: u32, mut dl: FileDownload) {
+/// Streams an accepted Univox file download onto the local disk. Runs on the
+/// tokio runtime and polls the cooperative cancel flag between 16 KiB chunks.
+fn spawn_download_task(task_id: u32, ticket: WireFileTicket, control_peer: SocketAddr) {
     RUNTIME.spawn(async move {
         let (local_path, cancel_flag) = match FT_TASKS.get(&task_id) {
             Some(t) => (t.local_path.clone(), t.cancel.clone()),
-            None => return, // task vanished while starting
+            None => return,
         };
-        let total = dl.size();
         if let Some(t) = FT_TASKS.get(&task_id) {
-            t.total.store(total, Ordering::Relaxed);
-        }
-        if let Some(t) = FT_TASKS.get(&task_id) {
+            t.total.store(ticket.size, Ordering::Relaxed);
             maybe_publish_ft_progress(task_id, &t, true);
         }
         let result: Result<(), String> = async {
             if let Some(parent) = std::path::Path::new(&local_path).parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
+            let addr = univox_client::filetransfer::resolve_transfer_addr(
+                &ticket.host,
+                ticket.port,
+                control_peer,
+            );
+            let mut stream = tokio::net::TcpStream::connect(&addr)
+                .await
+                .map_err(|e| format!("connect {addr} failed: {e}"))?;
+            write_ft_handshake(&mut stream, &ticket.token)
+                .await
+                .map_err(|e| format!("{e}"))?;
+
+            let total = match read_ft_status(&mut stream)
+                .await
+                .map_err(|e| format!("{e}"))?
+            {
+                Ok(sz) => sz,
+                Err(msg) => return Err(msg),
+            };
+            if let Some(t) = FT_TASKS.get(&task_id) {
+                t.total.store(total, Ordering::Relaxed);
+            }
+
             let mut file = std::fs::File::create(&local_path).map_err(|e| format!("{e}"))?;
+            let mut remaining = total;
             let mut received: u64 = 0;
-            loop {
+            let mut buf = [0u8; 16384];
+            while remaining > 0 {
                 if cancel_flag.load(Ordering::Relaxed) {
-                    // Keep the partial file; Dart reports the cancellation.
                     drop(file);
-                    drop(dl);
+                    drop(stream);
                     crate::finish_ft_task(task_id, false, Some("canceled".into()));
                     return Ok(());
                 }
-                match dl.next_chunk().await {
-                    Ok(Some(chunk)) => {
-                        file.write_all(&chunk).map_err(|e| format!("{e}"))?;
-                        received += chunk.len() as u64;
-                        FT_TASKS.get(&task_id).map(|t| {
-                            t.done.store(received, Ordering::Relaxed);
-                            maybe_publish_ft_progress(task_id, &t, false)
-                        });
-                    }
-                    Ok(None) => break, // EOF — server finished sending
-                    Err(e) => return Err(format!("{}", e)),
+                let want = (remaining as usize).min(buf.len());
+                let n = stream
+                    .read(&mut buf[..want])
+                    .await
+                    .map_err(|e| format!("{e}"))?;
+                if n == 0 {
+                    crate::finish_ft_task(
+                        task_id,
+                        false,
+                        Some(format!("incomplete transfer ({received}/{total} bytes)")),
+                    );
+                    return Ok(());
+                }
+                file.write_all(&buf[..n]).map_err(|e| format!("{e}"))?;
+                received += n as u64;
+                remaining -= n as u64;
+                if let Some(t) = FT_TASKS.get(&task_id) {
+                    t.done.store(received, Ordering::Relaxed);
+                    maybe_publish_ft_progress(task_id, &t, false);
                 }
             }
-            if total > 0 && received < total {
-                // Server closed early — treat as an incomplete transfer.
-                crate::finish_ft_task(
-                    task_id,
-                    false,
-                    Some(format!("incomplete transfer ({received}/{total} bytes)")),
-                );
-                return Ok(());
-            }
-            // Graceful stop: tells the server the transfer is over and
-            // collects its final status.
-            dl.finish()
-                .await
-                .map_err(|e| format!("transfer status: {}", e))?;
-            FT_TASKS.get(&task_id).map(|t| {
+            if let Some(t) = FT_TASKS.get(&task_id) {
                 t.done.store(received, Ordering::Relaxed);
-            });
+            }
             crate::finish_ft_task(task_id, true, None);
             Ok(())
         }
@@ -203,41 +217,67 @@ fn spawn_download_task(task_id: u32, mut dl: FileDownload) {
     });
 }
 
-/// Streams a local file into an accepted upload slot. `FileUpload::finish`
-/// verifies the byte count and commits the file server-side; `abort`
-/// deletes the partial file.
-fn spawn_upload_task(task_id: u32, mut up: FileUpload, src: String) {
+/// Streams a local file into an accepted Univox upload ticket.
+fn spawn_upload_task(
+    task_id: u32,
+    ticket: WireFileTicket,
+    control_peer: SocketAddr,
+    src: String,
+    total: u64,
+) {
     RUNTIME.spawn(async move {
         let cancel_flag = match FT_TASKS.get(&task_id) {
             Some(t) => t.cancel.clone(),
             None => return,
         };
         let result: Result<(), String> = async {
+            let addr = univox_client::filetransfer::resolve_transfer_addr(
+                &ticket.host,
+                ticket.port,
+                control_peer,
+            );
+            let mut stream = tokio::net::TcpStream::connect(&addr)
+                .await
+                .map_err(|e| format!("connect {addr} failed: {e}"))?;
+            write_ft_handshake(&mut stream, &ticket.token)
+                .await
+                .map_err(|e| format!("{e}"))?;
+
             let mut file = std::fs::File::open(&src).map_err(|e| format!("{e}"))?;
-            let mut buf = vec![0u8; 64 * 1024];
-            loop {
+            let mut remaining = total;
+            let mut buf = vec![0u8; 16384];
+            while remaining > 0 {
                 if cancel_flag.load(Ordering::Relaxed) {
-                    up.abort().await.ok();
+                    let _ = stream.shutdown().await;
                     crate::finish_ft_task(task_id, false, Some("canceled".into()));
                     return Ok(());
                 }
-                let n = file.read(&mut buf).map_err(|e| format!("{e}"))?;
+                let want = (remaining as usize).min(buf.len());
+                let n = file.read(&mut buf[..want]).map_err(|e| format!("{e}"))?;
                 if n == 0 {
-                    break;
+                    return Err("unexpected EOF on upload source".into());
                 }
-                up.write_chunk(&buf[..n])
+                stream
+                    .write_all(&buf[..n])
                     .await
-                    .map_err(|e| format!("{}", e))?;
-                FT_TASKS.get(&task_id).map(|t| {
+                    .map_err(|e| format!("{e}"))?;
+                remaining -= n as u64;
+                if let Some(t) = FT_TASKS.get(&task_id) {
                     t.done.fetch_add(n as u64, Ordering::Relaxed);
                     maybe_publish_ft_progress(task_id, &t, false);
-                });
+                }
             }
-            // Commit: verifies the byte count and waits for the server's
-            // final status (notifystatusfiletransfer is consumed inside).
-            up.finish().await.map_err(|e| format!("{}", e))?;
-            crate::finish_ft_task(task_id, true, None);
-            Ok(())
+            stream.flush().await.map_err(|e| format!("{e}"))?;
+            match read_ft_status(&mut stream)
+                .await
+                .map_err(|e| format!("{e}"))?
+            {
+                Ok(_) => {
+                    crate::finish_ft_task(task_id, true, None);
+                    Ok(())
+                }
+                Err(msg) => Err(msg),
+            }
         }
         .await;
         if let Err(e) = result {
@@ -246,66 +286,128 @@ fn spawn_upload_task(task_id: u32, mut up: FileUpload, src: String) {
     });
 }
 
-// ─── Permission hints (best effort) ─────────────────────────────────
+// ─── Univox roles & permission hints ────────────────────────────────
 
-/// Best-effort permission-hint bits derived from OUR OWN directly-assigned
-/// permission list. tsclientlib computed these hints inside its bookkeeping
-/// layer; univox does not model them, so the same bits are approximated from
-/// the permsids we hold: a listed, non-negated, non-zero permission lights
-/// its bit. Channel-scoped grants are not considered — treat the result as
-/// the low-threshold UI hint it always was.
-const CLIENT_HINT_TABLE: &[(u64, &str)] = &[
-    (1, "i_client_kick_from_server_power"), // KICK_SERVER
-    (2, "i_client_kick_from_channel_power"), // KICK_CHANNEL
-    (4, "i_client_ban_power"),              // BAN
-    (8, "i_client_move_power"),             // MOVE_CLIENT
-    (16, "b_client_private_textmessage_send"), // PRIVATE_MESSAGE
-    (32, "i_client_poke_power"),            // POKE
-    (64, "i_client_whisper_power"),         // WHISPER
-    (128, "i_client_complain_power"),       // COMPLAIN
-    (256, "i_client_permission_modify_power"), // MODIFY_PERMISSIONS
-];
+const UNIVOX_ADMIN_GROUP_ID: u64 = 1;
+const UNIVOX_MEMBER_GROUP_ID: u64 = 2;
 
-const CHANNEL_HINT_TABLE: &[(u64, &str)] = &[
-    (1, "i_channel_join_power"),            // JOIN
-    (2, "i_channel_modify_power"),          // MODIFY
-    (4, "b_channel_delete_flag_force"),     // FORCE_DELETE
-    (8, "b_channel_delete_permanent"),      // DELETE (any permanence kind)
-    (8, "b_channel_delete_semi_permanent"),
-    (8, "b_channel_delete_temporary"),
-    (16, "i_channel_subscribe_power"),      // SUBSCRIBE
-    (64, "i_ft_file_upload_power"),         // FILE_UPLOAD
-    (128, "i_ft_file_download_power"),      // FILE_DOWNLOAD
-    (256, "i_ft_file_delete_power"),        // FILE_DELETE
-    (512, "i_ft_file_rename_power"),        // FILE_RENAME
-    (1024, "i_ft_file_browse_power"),       // FILE_BROWSE
-    (2048, "i_ft_directory_create_power"),  // FILE_DIRECTORY_CREATE
-    (2048, "i_ft_file_upload_power"),       // (upload power covers dirs)
-    (4096, "i_channel_permission_modify_power"), // MODIFY_PERMISSIONS
-];
+fn univox_role_groups() -> Vec<TsServerGroup> {
+    vec![
+        TsServerGroup {
+            id: UNIVOX_ADMIN_GROUP_ID,
+            name: "Admin".into(),
+            is_permanent: true,
+            needed_member_add_power: 0,
+            needed_member_remove_power: Some(0),
+            sort_id: 1,
+        },
+        TsServerGroup {
+            id: UNIVOX_MEMBER_GROUP_ID,
+            name: "Member".into(),
+            is_permanent: true,
+            needed_member_add_power: 0,
+            needed_member_remove_power: Some(0),
+            sort_id: 2,
+        },
+    ]
+}
 
-fn hints_from_perms(own_perms: &[TsPerm], table: &[(u64, &str)]) -> u64 {
-    let mut bits = 0u64;
-    for (bit, permsid) in table {
-        let granted = own_perms.iter().any(|p| {
-            &p.name == permsid && !p.negated && p.value != 0
-        });
-        if granted {
-            bits |= bit;
-        }
+fn univox_client_hints(is_admin: bool) -> u64 {
+    if is_admin {
+        // KickServer(1) | MoveClient(8) | PrivateMessage(16) | Poke(32) | ModifyPermissions(256)
+        1 | 8 | 16 | 32 | 256
+    } else {
+        // PrivateMessage(16) | Poke(32)
+        16 | 32
     }
-    bits
+}
+
+fn univox_channel_hints(is_admin: bool) -> u64 {
+    if is_admin {
+        // Join(1) | Modify(2) | ForceDelete(4) | Delete(8) | Subscribe(16)
+        // | FileUpload(64) | FileDownload(128) | FileDelete(256) | FileRename(512)
+        // | FileBrowse(1024) | FileDirCreate(2048)
+        1 | 2 | 4 | 8 | 16 | 64 | 128 | 256 | 512 | 1024 | 2048
+    } else {
+        // Join(1) | Subscribe(16) | File*(64..=2048)
+        1 | 16 | 64 | 128 | 256 | 512 | 1024 | 2048
+    }
+}
+
+/// Normalizes a user-entered Univox server address to `host:port` (default `:9987`).
+fn normalize_univox_address(raw: &str) -> Result<String, String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("Empty server address".into());
+    }
+    let s = s.strip_prefix("univox://").unwrap_or(s);
+    let s = s.split('/').next().unwrap_or(s).trim();
+    if s.is_empty() {
+        return Err("Invalid server address".into());
+    }
+    if s.starts_with('[') {
+        if let Some(close) = s.find(']') {
+            let after = &s[close + 1..];
+            if after.is_empty() {
+                return Ok(format!("{s}:9987"));
+            }
+            if after.starts_with(':') && after[1..].parse::<u16>().is_ok() {
+                return Ok(s.to_string());
+            }
+            return Err(format!("Invalid IPv6 address: {s}"));
+        }
+        return Err(format!("Unclosed IPv6 bracket: {s}"));
+    }
+    let colon_count = s.matches(':').count();
+    if colon_count == 0 {
+        Ok(format!("{s}:9987"))
+    } else if colon_count == 1 {
+        let idx = s.rfind(':').unwrap();
+        if s[idx + 1..].parse::<u16>().is_ok() {
+            Ok(s.to_string())
+        } else {
+            Err(format!("Invalid port in address: {s}"))
+        }
+    } else {
+        // Bare IPv6 literal without port.
+        Ok(format!("[{s}]:9987"))
+    }
+}
+
+fn rtmp_info_to_ts(s: &RtmpStreamInfo) -> TsRtmpStream {
+    TsRtmpStream {
+        stream_id: s.stream_id.clone(),
+        channel_id: s.channel.as_u64().unwrap_or(0) as u32,
+        publisher_id: s.publisher.as_u64().unwrap_or(0) as u32,
+        publisher_uid: s.publisher_uid.clone(),
+        publisher_nickname: s.publisher_nickname.clone(),
+        title: s.title.clone(),
+        has_password: s.has_password,
+        viewer_count: s.viewer_count,
+        started_at: s.started_at,
+    }
+}
+
+fn rtmp_ticket_to_ts(t: &RtmpStreamTicket) -> TsRtmpTicket {
+    TsRtmpTicket {
+        stream_id: t.stream_id.clone(),
+        channel_id: t.channel.as_u64().unwrap_or(0) as u32,
+        app: t.app.clone(),
+        stream_key: t.stream_key.clone(),
+        rtmp_host: t.rtmp_host.clone(),
+        rtmp_port: t.rtmp_port,
+        rtmp_url: t.rtmp_url.clone(),
+        has_password: t.has_password,
+        publisher_id: t.publisher.as_ref().and_then(|m| m.as_u64()).map(|v| v as u32),
+        publisher_nickname: t.publisher_nickname.clone(),
+        title: t.title.clone(),
+        expires_in_secs: t.expires_in_secs,
+    }
 }
 
 /// Rebuilds the roster JSON (channels + clients) from the univox book mirror.
-/// Field-for-field compatible with the previous tsclientlib-backed version:
-/// ts_ffi.dart parses these structs with hand-written fromJson code, so the
-/// JSON keys are API. TS3-specific values (uid, database id, avatar hash,
-/// groups, talk power, limits) arrive inside `extra` as their raw wire keys.
 fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>) {
-    // One consistent read of the mirror: server + channels + members with
-    // their runtime states.
-    let Some((server, channels_raw, members_raw)) = book.with(|b| {
+    let Some((server, channels_raw, members_raw, self_member)) = book.with(|b| {
         (
             b.server.clone().unwrap_or_default(),
             b.channels.values().cloned().collect::<Vec<_>>(),
@@ -318,12 +420,12 @@ fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>
                     )
                 })
                 .collect::<Vec<_>>(),
+            b.self_member.clone(),
         )
     }) else {
         return (Vec::new(), Vec::new());
     };
 
-    // Per-channel client counts.
     let mut count: HashMap<u64, u32> = HashMap::new();
     for (m, _) in &members_raw {
         if let Some(cid) = m.channel_id.as_ref().and_then(|c| c.as_u64()) {
@@ -331,18 +433,8 @@ fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>
         }
     }
 
-    // One STATE pass: write the server property snapshot (for the
-    // server-settings dialog prefill; a successful serveredit lands here on
-    // the next book event batch) and clone out the caches the per-channel /
-    // per-client mapping below needs. The roster reconciler runs this on a
-    // fixed cadence, so the old shape — one lock for the groups, one for
-    // the perms, one per client — would contend with Dart's poll on big
-    // rosters.
-    let (cached_groups, own_perms, client_volumes, client_positions) = {
+    let (own_id_u64, cached_groups, client_volumes, client_positions) = {
         let mut state = STATE.lock();
-        // A cleared mirror (univox wipes the book around a temporary
-        // disconnect) yields a default Server with an empty name — keep the
-        // last known server snapshot until the re-prime refills it.
         if !server.name.is_empty() {
             state.server_name = server.name.clone();
             state.server_max_clients = if server.member_limit > 0 {
@@ -350,35 +442,34 @@ fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>
             } else {
                 None
             };
-            // univox maps virtualserver_welcomemessage into
-            // Server.host_message (with the host message as fallback); the
-            // raw keys are preserved in extra — prefer them.
-            state.server_welcome_message = server
-                .extra
-                .get("virtualserver_welcomemessage")
-                .or_else(|| server.extra.get("virtualserver_hostmessage"))
-                .cloned()
-                .or_else(|| server.host_message.clone())
-                .unwrap_or_default();
-            state.server_has_password = server
-                .extra
-                .get("virtualserver_flag_password")
-                .map(|v| v == "1");
+            state.server_welcome_message = server.host_message.clone().unwrap_or_default();
+            state.server_has_password = None;
         }
         (
+            self_member
+                .member_id
+                .as_ref()
+                .and_then(|m| m.as_u64())
+                .unwrap_or(state.own_client_id as u64),
             state.server_groups.clone(),
-            state.own_perms.clone(),
             state.client_volumes.clone(),
             state.client_positions.clone(),
         )
     };
-    let client_hints = hints_from_perms(&own_perms, &CLIENT_HINT_TABLE);
-    let channel_hints = hints_from_perms(&own_perms, &CHANNEL_HINT_TABLE);
+
+    let own_is_admin = members_raw
+        .iter()
+        .find(|(m, _)| m.id.as_u64() == Some(own_id_u64))
+        .map(|(m, _)| {
+            m.extra.get("role").map(|r| r == "admin").unwrap_or(false) || !m.role_ids.is_empty()
+        })
+        .unwrap_or(false);
+    let client_hints = univox_client_hints(own_is_admin);
+    let channel_hints = univox_channel_hints(own_is_admin);
 
     let channels = channels_raw
         .iter()
         .map(|c| {
-            let ex = |k: &str| c.extra.get(k).map(|s| s.as_str());
             let cid = c.id.as_u64().unwrap_or(0);
             TsChannel {
                 id: cid as u32,
@@ -390,13 +481,8 @@ fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>
                 order: c.order as u32,
                 is_default: c.is_default,
                 permission_hints: channel_hints,
-                needed_talk_power: ex("channel_needed_talk_power")
-                    .and_then(|v| v.parse::<i64>().ok())
-                    .unwrap_or(0) as i32,
-                // -1 = unlimited / inherited / not yet reported.
-                max_clients: if ex("channel_flag_maxclients_unlimited") == Some("1") {
-                    -1
-                } else if c.user_limit > 0 {
+                needed_talk_power: 0,
+                max_clients: if c.user_limit > 0 {
                     c.user_limit as i32
                 } else {
                     -1
@@ -404,100 +490,79 @@ fn refresh_from_book(book: &univox_core::Book) -> (Vec<TsChannel>, Vec<TsClient>
                 is_permanent: c.permanence == Permanence::Permanent,
                 is_semi_permanent: c.permanence == Permanence::SemiPermanent,
                 description: c.description.clone().unwrap_or_default(),
-                // -1 inherited, 0 unlimited, >0 limit.
-                max_family_clients: if ex("channel_flag_maxfamilyclients_unlimited") == Some("1") {
-                    0
-                } else if ex("channel_flag_inherited_maxfamilyclients") == Some("1") {
-                    -1
-                } else {
-                    ex("channel_maxfamilyclients")
-                        .and_then(|v| v.parse::<i64>().ok())
-                        .map(|v| v as i32)
-                        .filter(|v| *v > 0)
-                        .unwrap_or(-1)
-                },
-                delete_delay: ex("channel_delete_delay")
-                    .and_then(|v| v.parse::<i64>().ok())
-                    .unwrap_or(0),
+                max_family_clients: -1,
+                delete_delay: 0,
             }
         })
         .collect();
+
     let clients: Vec<_> = members_raw
         .iter()
         .map(|(m, st)| {
-            let ex = |k: &str| m.extra.get(k).map(|s| s.as_str());
             let id = m.id.as_u64().unwrap_or(0);
-            let uid = ex("client_unique_identifier").filter(|s| !s.is_empty()).map(String::from);
-            let cid = id as u16;
-            // What WE may do to this client (raw client-permission-hint bits).
-            let permission_hints = client_hints;
-            let server_groups: Vec<u64> = ex("client_servergroups")
-                .unwrap_or("")
-                .split(',')
+            let uid = m
+                .extra
+                .get("uid")
                 .filter(|s| !s.is_empty())
-                .filter_map(|s| s.parse::<u64>().ok())
-                .collect();
+                .cloned()
+                .or_else(|| Some(format!("uvx_{id}")));
+            let cid = id as u16;
+            let is_admin = m.extra.get("role").map(|r| r == "admin").unwrap_or(false)
+                || !m.role_ids.is_empty();
+            let server_groups = if is_admin {
+                vec![UNIVOX_ADMIN_GROUP_ID]
+            } else {
+                vec![UNIVOX_MEMBER_GROUP_ID]
+            };
             let server_group_names: Vec<String> = server_groups
                 .iter()
-                .filter_map(|g| cached_groups.iter().find(|sg| sg.id == *g).map(|sg| sg.name.clone()))
+                .filter_map(|g| {
+                    cached_groups
+                        .iter()
+                        .find(|sg| sg.id == *g)
+                        .map(|sg| sg.name.clone())
+                })
                 .collect();
-            // 0 = normal client, 1 = server query (the query-admin variant
-            // tsclientlib derived is not carried by univox's mirror).
-            let client_type = match ex("client_type") {
-                Some("1") => 1u8,
-                _ => 0u8,
-            };
-            // Volume + 2D position — from the caches cloned in the single
-            // STATE pass above (both keyed by UID).
+
             let (volume, pos) = {
-                // Primary source: persisted dB value keyed by the user UID
                 let persisted = uid
                     .as_ref()
-                    .and_then(|uid| client_volumes.get(uid.as_str()).copied());
+                    .and_then(|u| client_volumes.get(u.as_str()).copied());
                 let volume = persisted.unwrap_or_else(|| {
-                    // Fallback: convert linear gain from jitter buffer → dB
                     crate::CLIENT_BUFFERS
                         .get(&cid)
                         .map(|b| {
                             let gain = f32::from_bits(b.volume.load(Ordering::Relaxed));
                             20.0 * gain.max(1e-10).log10()
                         })
-                        .unwrap_or(0.0) // default: 0 dB = unity gain
+                        .unwrap_or(0.0)
                 });
                 let pos = uid
                     .as_ref()
-                    .and_then(|uid| client_positions.get(uid.as_str()).copied());
+                    .and_then(|u| client_positions.get(u.as_str()).copied());
                 (volume, pos)
             };
+
             TsClient {
                 id: id as u32,
                 nickname: m.nickname.clone(),
                 channel_id: m.channel_id.as_ref().and_then(|c| c.as_u64()).unwrap_or(0) as u32,
                 uid,
-                // Empty hash = the server announces no avatar for this client.
-                avatar_hash: ex("client_flag_avatar")
-                    .filter(|s| !s.is_empty())
-                    .map(String::from),
-                database_id: ex("client_database_id")
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(0),
+                avatar_hash: None,
+                database_id: id,
                 away: st.away_message.is_some(),
                 input_muted: st.input_muted,
                 output_muted: st.output_muted,
-                client_type,
-                is_channel_commander: st.channel_commander,
-                is_recording: st.recording,
-                is_priority_speaker: st.priority_speaker,
-                // client_is_talker: missing on incremental rows — assume
-                // granted rather than flashing a "cannot talk" state.
-                talk_power_granted: ex("client_is_talker").map(|v| v == "1").unwrap_or(true),
-                talk_power: st.talk_power as i32,
-                permission_hints,
+                client_type: 0,
+                is_channel_commander: false,
+                is_recording: false,
+                is_priority_speaker: false,
+                talk_power_granted: true,
+                talk_power: 0,
+                permission_hints: client_hints,
                 server_groups,
                 server_group_names,
-                channel_group: ex("client_channel_group_id")
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(0) as u32,
+                channel_group: 0,
                 is_talking: TALKING_CLIENTS
                     .get(&cid)
                     .map(|t| t.elapsed().as_millis() < 500)
@@ -543,6 +608,29 @@ pub extern "C" fn ts_connect(
     password: *const c_char,
     token: *const c_char,
 ) -> *mut c_char {
+    ts_connect_inner(address, nickname, channel, password, token, None)
+}
+
+#[no_mangle]
+pub extern "C" fn ts_connect_with_protocol(
+    address: *const c_char,
+    nickname: *const c_char,
+    channel: *const c_char,
+    password: *const c_char,
+    token: *const c_char,
+    protocol: *const c_char,
+) -> *mut c_char {
+    ts_connect_inner(address, nickname, channel, password, token, Some(protocol))
+}
+
+fn ts_connect_inner(
+    address: *const c_char,
+    nickname: *const c_char,
+    channel: *const c_char,
+    password: *const c_char,
+    token: *const c_char,
+    protocol: Option<*const c_char>,
+) -> *mut c_char {
     let address = unsafe { std::ffi::CStr::from_ptr(address) }
         .to_string_lossy()
         .into_owned();
@@ -576,8 +664,18 @@ pub extern "C" fn ts_connect(
             .into_owned();
         if t.is_empty() { None } else { Some(t) }
     };
+    let protocol = protocol
+        .filter(|p| !p.is_null())
+        .map(|p| {
+            unsafe { std::ffi::CStr::from_ptr(p) }
+                .to_string_lossy()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "ts3".to_string());
 
-    eprintln!("ts_connect: address={}", address);
+    eprintln!("ts_connect: address={} protocol={}", address, protocol);
 
     let mut state = STATE.lock();
     if state.connecting || state.connected {
@@ -595,7 +693,9 @@ pub extern "C" fn ts_connect(
     drop(state);
 
     RUNTIME.spawn(async move {
-        if let Err(e) = do_connect(address, nickname, channel, password, token).await {
+        if let Err(e) =
+            do_connect_dispatch(address, nickname, channel, password, token, protocol).await
+        {
             eprintln!("do_connect: ERROR {}", e);
             let mut state = STATE.lock();
             state.connecting = false;
@@ -608,84 +708,80 @@ pub extern "C" fn ts_connect(
     to_c_str(r#"{"type":"connecting"}"#.to_string())
 }
 
-/// Re-fetches the server/channel group lists into STATE. The typed
-/// `Ts3Ext::server_groups` helpers don't carry the power/sort fields the UI
-/// renders, so the raw rows are parsed here.
-async fn refresh_group_lists(session: &Arc<Ts3Session>) {
-    if let Ok(rows) = session.exec(Ts3Command::new("servergrouplist")).await {
-        let groups: Vec<TsServerGroup> = rows
-            .iter()
-            .map(|r| TsServerGroup {
-                id: r.get("sgid").and_then(|v| v.parse().ok()).unwrap_or(0),
-                name: r.get("name").unwrap_or("").to_string(),
-                is_permanent: r.get("savedb").map(|v| v == "1").unwrap_or(true),
-                needed_member_add_power: r
-                    .get("n_member_addp")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-                needed_member_remove_power: r
-                    .get("n_member_removep")
-                    .and_then(|v| v.parse().ok()),
-                sort_id: r.get("sortid").and_then(|v| v.parse().ok()).unwrap_or(0),
-            })
-            .collect();
-        STATE.lock().server_groups = groups;
+pub(crate) fn parse_probe_tcp_addr(address: &str) -> Option<String> {
+    let trimmed = address.trim();
+    if trimmed.is_empty() {
+        return None;
     }
-    if let Ok(rows) = session.exec(Ts3Command::new("channelgrouplist")).await {
-        let groups: Vec<TsChannelGroup> = rows
-            .iter()
-            .map(|r| TsChannelGroup {
-                id: r.get("cgid").and_then(|v| v.parse().ok()).unwrap_or(0),
-                name: r.get("name").unwrap_or("").to_string(),
-                is_permanent: r.get("savedb").map(|v| v == "1").unwrap_or(true),
-                needed_member_add_power: r
-                    .get("n_member_addp")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-                needed_member_remove_power: r
-                    .get("n_member_removep")
-                    .and_then(|v| v.parse().ok()),
-                sort_id: r.get("sortid").and_then(|v| v.parse().ok()).unwrap_or(0),
-            })
-            .collect();
-        STATE.lock().channel_groups = groups;
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("ts3server://")
+        || lower.starts_with("ts3://")
+    {
+        return None;
+    }
+    if trimmed.starts_with('[') {
+        let close = trimmed.find(']')?;
+        let rest = &trimmed[close + 1..];
+        if rest.starts_with(':') && rest[1..].parse::<u16>().is_ok() {
+            return Some(trimmed.to_string());
+        }
+        return Some(format!("{trimmed}:9987"));
+    }
+    if let Some(colon) = trimmed.rfind(':') {
+        let host_part = &trimmed[..colon];
+        let port_part = &trimmed[colon + 1..];
+        if !host_part.contains(':') && port_part.parse::<u16>().is_ok() {
+            return Some(trimmed.to_string());
+        }
+        if host_part.contains(':') {
+            return Some(format!("[{trimmed}]:9987"));
+        }
+    }
+    Some(format!("{trimmed}:9987"))
+}
+
+async fn do_connect_dispatch(
+    address: String,
+    nickname: String,
+    channel: Option<String>,
+    password: Option<String>,
+    token: Option<String>,
+    protocol: String,
+) -> Result<(), String> {
+    match protocol.as_str() {
+        "univox" => do_connect_univox(address, nickname, channel, password, token).await,
+        "ts3" => crate::ts3_backend::do_connect(address, nickname, channel, password, token).await,
+        _ => {
+            // Auto mode: briefly probe TCP control port 9987 (or custom port). If a
+            // Univox server accepts TCP cleanly, use Univox; otherwise fall back to TS3 UDP.
+            let is_univox = if let Some(probe) = parse_probe_tcp_addr(&address) {
+                match tokio::time::timeout(
+                    Duration::from_millis(1200),
+                    tokio::net::TcpStream::connect(&probe),
+                )
+                .await
+                {
+                    Ok(Ok(stream)) => {
+                        drop(stream);
+                        true
+                    }
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            if is_univox {
+                do_connect_univox(address, nickname, channel, password, token).await
+            } else {
+                crate::ts3_backend::do_connect(address, nickname, channel, password, token).await
+            }
+        }
     }
 }
 
-/// Re-requests OUR OWN directly-assigned permission list (`clientpermlist`)
-/// and stores it in STATE — the low-threshold UI hint. Resolves our own
-/// database id first (the client protocol has no `whoami`).
-async fn refresh_own_perms(session: &Arc<Ts3Session>) {
-    let Ok(uid) = session.own_uid().await else {
-        return;
-    };
-    let Ok(Some(dbid)) = session.dbid_from_uid(&uid).await else {
-        return;
-    };
-    let Ok(rows) = session
-        .exec(
-            Ts3Command::new("clientpermlist")
-                .param("cldbid", dbid.as_u64().unwrap_or(0))
-                .opt("permsid"),
-        )
-        .await
-    else {
-        return;
-    };
-    let list: Vec<TsPerm> = rows
-        .iter()
-        .map(|r| TsPerm {
-            name: r.get("permsid").unwrap_or("").to_string(),
-            value: r.get("permvalue").and_then(|v| v.parse().ok()).unwrap_or(0),
-            negated: r.get("permnegated").map(|v| v == "1").unwrap_or(false),
-            skip: r.get("permskip").map(|v| v == "1").unwrap_or(false),
-        })
-        .collect();
-    push_diag(&format!("own clientpermlist: {} entries", list.len()));
-    STATE.lock().own_perms = list;
-}
-
-async fn do_connect(
+async fn do_connect_univox(
     address: String,
     nickname: String,
     channel: Option<String>,
@@ -694,155 +790,118 @@ async fn do_connect(
 ) -> Result<(), String> {
     crate::install_panic_hook();
 
-    // Address prelude (same as the univox driver): parse invite links and
-    // host[:port], resolve the port via TSDNS for bare hosts.
-    let parsed = univox_ts3::address::parse(&address)
-        .map_err(|e| format!("bad address {address}: {e}"))?;
-    let port = if parsed.port_explicit {
-        parsed.port
-    } else {
-        univox_ts3::address::resolve_port(
-            &parsed.host,
-            parsed.channel.as_deref().unwrap_or(""),
-            univox_ts3::address::DEFAULT_TSDNS_PORT,
-        )
-        .await
-        .map_err(|e| format!("port resolve failed: {e}"))?
+    let resolved_addr = normalize_univox_address(&address)?;
+
+    // Reuse non-JSON Univox UID if present, without clobbering stored TS3 JSON keys.
+    static UNIVOX_UID: once_cell::sync::Lazy<parking_lot::Mutex<Option<String>>> =
+        once_cell::sync::Lazy::new(|| parking_lot::Mutex::new(None));
+    let stored_id = IDENTITY_STASH.lock().clone();
+    let client_uid = match stored_id.as_deref().map(str::trim) {
+        Some(s) if !s.is_empty() && !s.starts_with('{') => s.to_string(),
+        _ => {
+            let mut guard = UNIVOX_UID.lock();
+            guard
+                .get_or_insert_with(|| format!("uvx_{}", univox_proto::random_token(16)))
+                .clone()
+        }
     };
 
-    // The Dart side persists the identity in the tsclientlib/tsproto JSON
-    // shape ({key, counter, max_counter}); univox parses and re-serializes
-    // that exact format, so the stored string round-trips unchanged.
-    let identity_json = IDENTITY_STASH.lock().take();
-    let identity = match identity_json.as_deref().filter(|s| !s.is_empty()) {
-        Some(json) => univox_ts3_proto::Identity::from_tsclientlib_json(json)
-            .map_err(|e| format!("bad stored identity: {e}"))?,
-        None => univox_ts3_proto::Identity::create(),
-    };
-
-    let mut opts = ConnectOptions::new(format!("{}:{}", parsed.host, port))
-        .nickname(nickname.clone());
-    if let Some(ch) = channel.as_deref().filter(|c| !c.is_empty()) {
-        opts = opts.initial_channel(InitialChannel::Path(ch.to_string()));
-    }
-    opts = opts.with_extension(Ts3ConnectOptions {
+    let mut opts = ConnectOptions::new(resolved_addr).nickname(nickname.clone());
+    opts = opts.with_extension(UnivoxConnectOptions {
         server_password: password.clone().filter(|p| !p.is_empty()),
-        privilege_key: token.clone().filter(|t| !t.is_empty()),
-        upgrade_identity_to: Some(24),
-        ..Default::default()
+        admin_token: token.clone().filter(|t| !t.is_empty()),
+        client_uid: Some(client_uid.clone()),
     });
 
-    // Disarm channel-event SFX until the connect-time roster burst has flown
-    // by; also reset the disconnect suppression and deferred-teardown flags
-    // from a previous connection.
     SFX_ARMED.store(false, Ordering::Relaxed);
     SFX_SUPPRESS_DISCONNECT.store(false, Ordering::Relaxed);
     SFX_DEFERRED_TEARDOWN.store(false, Ordering::Relaxed);
 
-    let session = Ts3Session::connect(opts, identity)
+    let session = UnivoxSession::connect(opts)
         .await
         .map_err(|e| format!("{e}"))?;
 
-    // Subscribe to the event bus BEFORE the initial snapshot: the enterview
-    // wave and any late channellist push emit bus events, and everything
-    // emitted before the event loop's subscription used to be dropped by
-    // the broadcast bus with no replay.
     let events = session.events();
+    let own_id = session.self_member_id().as_u64().unwrap_or(0) as u32;
 
-    let own_id = self_clid(&session) as u32;
-
-    // Subscribe to every channel so roster updates stream in, then fill the
-    // group caches and our own permission list (both are plain execs whose
-    // answers are parsed and stored directly — no event-driven collection).
-    if let Err(e) = session.subscribe_all().await {
-        // Permission-restricted servers deny bulk subscribe — the roster
-        // then only grows with own-channel occupants. Make it visible.
-        eprintln!("subscribe_all failed: {e}");
-        push_diag(&format!("subscribe_all failed: {}", error_text(&e)));
+    if let Some(ch_spec) = channel.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        let target_cid = session.book().channels().into_iter().find(|c| {
+            c.name == ch_spec
+                || c.name.eq_ignore_ascii_case(ch_spec)
+                || c.id.as_u64().map(|id| id.to_string() == ch_spec).unwrap_or(false)
+        });
+        if let Some(ch) = target_cid {
+            let _ = session.join_voice(&ch.id, None).await;
+        }
     }
-    refresh_group_lists(&session).await;
-    refresh_own_perms(&session).await;
+
+    let initial_streams: Vec<TsRtmpStream> = session
+        .rtmp_streams(None)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(rtmp_info_to_ts)
+        .collect();
+
+    {
+        let mut s = STATE.lock();
+        s.server_groups = univox_role_groups();
+        s.channel_groups = Vec::new();
+        s.own_perms = Vec::new();
+        s.own_client_id = own_id;
+    }
 
     let book = session.book();
     let (channels, clients) = refresh_from_book(&book);
 
     eprintln!(
-        "do_connect: OK, {} channels, {} clients, own_id={}",
+        "do_connect: Univox OK, {} channels, {} clients, {} rtmp streams, own_id={}",
         channels.len(),
         clients.len(),
+        initial_streams.len(),
         own_id
     );
-    // Ground truth for roster issues: where the mirror thinks we are.
-    eprintln!(
-        "do_connect: own roster entry: {:?}",
-        clients
-            .iter()
-            .find(|c| c.id as u64 == own_id as u64)
-            .map(|c| (c.nickname.clone(), c.channel_id))
-    );
 
-    // Server texts from initserver. The raw virtualserver_* keys are
-    // preserved in Server.extra (see the univox bookkeeping pump).
     let server = book.server().unwrap_or_default();
-    let ex = |k: &str| server.extra.get(k).cloned().unwrap_or_default();
-    let welcome_message = ex("virtualserver_welcomemessage");
-    let hostmessage = ex("virtualserver_hostmessage");
-    let hostmessage_mode = ex("virtualserver_hostmessage_mode")
-        .parse::<u8>()
-        .unwrap_or(0);
-    let ask_for_privilegekey = ex("virtualserver_ask_for_privilegekey") == "1";
+    let welcome_message = server.host_message.clone().unwrap_or_default();
 
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
     let generation = crate::CONNECTION_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     *COMMAND_TX.lock() = Some(cmd_tx);
 
     {
-        // Under the roster gate: a late refresh_roster of the previous
-        // connection computes its vectors outside the STATE lock, so it
-        // could otherwise interleave between the generation bump above and
-        // this assignment and resurrect the old roster.
         let _roster_gate = crate::ROSTER_SYNC.lock();
         let mut state = STATE.lock();
         state.connecting = false;
         state.connected = true;
         state.server_name = server.name.clone();
         state.own_client_id = own_id;
-        // A fresh connection starts unmuted and present (no initial_state is
-        // requested) — stale values from a previous session must not leak.
         state.self_input_muted = false;
         state.self_output_muted = false;
         state.self_away = false;
         state.channels = channels;
         state.clients = clients;
+        state.rtmp_streams = initial_streams.clone();
         state.pending_events.push_back(TsEvent::Connected {
             server_name: server.name.clone(),
             client_id: own_id,
-            ask_for_privilegekey,
+            ask_for_privilegekey: false,
             welcome_message,
-            hostmessage,
-            hostmessage_mode,
+            hostmessage: String::new(),
+            hostmessage_mode: 0,
+            protocol: "univox".to_string(),
         });
+        if !initial_streams.is_empty() {
+            state.pending_events.push_back(TsEvent::RtmpStreamsUpdated {});
+        }
     }
 
-    // Persist the identity actually used: the hash-cash upgrade ran before
-    // the handshake and its counter/max_counter must reach Dart's storage,
-    // or the next session resumes from a stale counter.
-    *IDENTITY_STASH.lock() = Some(session.identity().to_tsclientlib_json());
+    *crate::CONNECTION_STASH.lock() = Some(crate::ActiveSession::Univox(session.clone()));
 
-    *crate::CONNECTION_STASH.lock() = Some(session.clone());
-
-    // --- Push-mode audio output (cpal) with sample-driven mixing ---
     spawn_maintenance_task();
     restart_output_stream();
-    // Queue the connected sound after the stream restart — the restart
-    // drains the SFX queue, so pushing before it would lose the request.
     push_sfx(SFX_CONNECTED, "connected");
 
-    // Arm channel-event SFX after the connect-time burst (the subscribe-all
-    // enterview wave) has flown by; everything before that must stay silent.
-    // Roster catch-up is the reconciler's job (see spawn_roster_reconciler)
-    // — this used to be a one-shot 2 s refresh, too early for a late push
-    // and forever too late to recover from an empty snapshot.
     let settle_generation = generation;
     RUNTIME.spawn(async move {
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -853,8 +912,6 @@ async fn do_connect(
         }
     });
 
-    // Watch the roster settle: fast reconciliation while the connect burst
-    // lands, then a slow drift-repair tick (see spawn_roster_reconciler).
     spawn_roster_reconciler(session.clone(), generation);
 
     let loop_session = session.clone();
@@ -867,15 +924,13 @@ async fn do_connect(
                 let msg = panic_msg(&e);
                 eprintln!("event_loop PANICKED: {} (gen={})", msg, generation);
                 push_diag(&format!("event_loop PANICKED: {}", msg));
-                // The loop died without running any of its teardown paths.
-                // Leave a clean "disconnected" state behind — otherwise the
-                // UI stays stuck on a ghost connection (no audio, disconnect
-                // dead, reconnect blocked by connected=true).
                 let current_gen = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
                 if current_gen == generation {
+                    crate::rtmp_push::cancel_active("internal error");
                     let mut s = STATE.lock();
                     s.connected = false;
                     s.disconnect_requested = false;
+                    s.rtmp_streams.clear();
                     s.pending_events.push_back(TsEvent::Disconnected {
                         reason: format!("Internal error: {}", msg),
                     });
@@ -885,10 +940,6 @@ async fn do_connect(
                 }
             }
         }
-        // Only the current generation may clear the flag: a stale loop
-        // exiting after a newer one started would otherwise make
-        // ts_disconnect take the synchronous fallback path against the
-        // NEW session (its stash entry was already replaced).
         if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) == generation {
             crate::EVENT_LOOP_ALIVE.store(false, Ordering::SeqCst);
         }
@@ -898,98 +949,28 @@ async fn do_connect(
 
 // ─── Roster reconciliation ───────────────────────────────────────────
 
-/// One roster reconciliation tick: refresh STATE from the book mirror —
-/// deliberately event-free, because neither the login dumps nor voice
-/// traffic produce roster events, so a connect burst that landed late would
-/// otherwise leave the tree empty until the next move — and probe the
-/// server for dumps the mirror is still missing. Returns false when this
-/// connection's window is over.
-async fn reconcile_tick(
-    session: &Arc<Ts3Session>,
-    generation: u64,
-    probe_channels: &mut bool,
-    probe_clients: &mut bool,
-) -> bool {
-    if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation || !STATE.lock().connected
-    {
-        return false;
-    }
-    let book = session.book();
-    refresh_roster(&book, generation);
-
-    // Completeness: every TS3 server has at least one top-level channel,
-    // and our own client is part of the roster as soon as it is primed.
-    let (have_channels, have_self) = {
-        let state = STATE.lock();
-        (
-            state.channels.iter().any(|c| c.parent_id == 0),
-            state
-                .clients
-                .iter()
-                .any(|c| c.id == state.own_client_id && state.own_client_id != 0),
-        )
-    };
-    if have_channels && have_self {
-        *probe_channels = true;
-        *probe_clients = true;
-        return true;
-    }
-    // Probes go through the command queue (serial execs — a direct exec
-    // here would race the event loop's own commands) and fire once per
-    // window; the response rows reach the book through the pump and the
-    // next tick publishes them.
-    if !*probe_channels && !have_channels {
-        *probe_channels = true;
-        if try_send_cmd(Command::SyncRoster {
-            probe_channels: true,
-            probe_clients: false,
-        }) {
-            push_diag("roster: channels missing — probing channellist");
-        }
-    }
-    if !*probe_clients && !have_self {
-        *probe_clients = true;
-        if try_send_cmd(Command::SyncRoster {
-            probe_channels: false,
-            probe_clients: true,
-        }) {
-            push_diag("roster: own client missing — probing clientlist");
-        }
-    }
-    true
-}
-
-/// Event-independent roster reconciler: 500 ms ticks for the first 10 s
-/// after every connect/reconnect (the login burst can land in the book
-/// late), then one tick per 10 s as drift repair for lost events. Each
-/// superseded window (new connect/reconnect bumps ROSTER_RECONCILE_SEQ)
-/// retires itself on its next wake-up.
-fn spawn_roster_reconciler(session: Arc<Ts3Session>, generation: u64) {
+fn spawn_roster_reconciler(session: Arc<UnivoxSession>, generation: u64) {
     let seq = crate::ROSTER_RECONCILE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     RUNTIME.spawn(async move {
-        let mut probe_channels = false;
-        let mut probe_clients = false;
-        // Fast phase: watch the connect/reconnect burst settle.
-        for _ in 0..20 {
+        for _ in 0..10 {
             tokio::time::sleep(Duration::from_millis(500)).await;
             if crate::ROSTER_RECONCILE_SEQ.load(Ordering::SeqCst) != seq
-                || !reconcile_tick(&session, generation, &mut probe_channels, &mut probe_clients)
-                    .await
+                || crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation
+                || !STATE.lock().connected
             {
                 return;
             }
+            refresh_roster(&session.book(), generation);
         }
-        // Slow phase: drift repair — a lost roster event never self-heals
-        // on a quiet server. Cheap by construction: one mirror read, and
-        // refresh_roster only pushes to Dart on a real change.
         loop {
             tokio::time::sleep(Duration::from_secs(10)).await;
             if crate::ROSTER_RECONCILE_SEQ.load(Ordering::SeqCst) != seq
-                || !reconcile_tick(&session, generation, &mut probe_channels, &mut probe_clients)
-                    .await
+                || crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation
+                || !STATE.lock().connected
             {
                 return;
             }
+            refresh_roster(&session.book(), generation);
         }
     });
 }
@@ -1023,7 +1004,7 @@ fn unwrap_seq(seq: u16, base: u16) -> u32 {
 /// The payload arrives as the raw fields of univox's `VoiceData::S2C` /
 /// `S2CWhisper` — same shape the tsclientlib audio packets carried (speaker
 /// client id, voice sequence number, raw Opus bytes).
-fn decode_to_client_buffer(from_id: u16, seq_id: u16, opus_vec: Vec<u8>) {
+pub(crate) fn decode_to_client_buffer(from_id: u16, seq_id: u16, opus_vec: Vec<u8>) {
     const FRAME: usize = 960;
     const REBASE_LEAD: u64 = 4; // reader ≥4 frames (80ms) ahead before realigning
 
@@ -1289,50 +1270,53 @@ fn publish_active_client(id: u16) {
 /// SFX kind ids, mirroring the order of `SFX_BUILTIN` in lib.rs. Values are
 /// shared with Dart (`lib/services/sfx_service.dart`) and persisted custom
 /// samples are stored per kind — do not renumber.
-const SFX_CHANNEL_SWITCHED: u8 = 1;
-const SFX_NEUTRAL_TO_CURRENT: u8 = 2;
-const SFX_NEUTRAL_AWAY_FROM_CURRENT: u8 = 3;
-const SFX_YOU_WERE_MOVED: u8 = 4;
-const SFX_YOU_KICKED_CHANNEL: u8 = 5;
-const SFX_YOU_KICKED_SERVER: u8 = 6;
-const SFX_YOU_WERE_BANNED: u8 = 7;
-const SFX_YOU_WERE_POKED: u8 = 8;
-const SFX_CHAT_INBOUND: u8 = 9;
-const SFX_CHAT_OUTBOUND: u8 = 10;
-const SFX_CONNECTED: u8 = 11;
-const SFX_DISCONNECTED: u8 = 12;
-const SFX_CONNECTION_LOST: u8 = 13;
+pub(crate) const SFX_CHANNEL_SWITCHED: u8 = 1;
+pub(crate) const SFX_NEUTRAL_TO_CURRENT: u8 = 2;
+pub(crate) const SFX_NEUTRAL_AWAY_FROM_CURRENT: u8 = 3;
+pub(crate) const SFX_YOU_WERE_MOVED: u8 = 4;
+pub(crate) const SFX_YOU_KICKED_CHANNEL: u8 = 5;
+pub(crate) const SFX_YOU_KICKED_SERVER: u8 = 6;
+pub(crate) const SFX_YOU_WERE_BANNED: u8 = 7;
+pub(crate) const SFX_YOU_WERE_POKED: u8 = 8;
+pub(crate) const SFX_CHAT_INBOUND: u8 = 9;
+pub(crate) const SFX_CHAT_OUTBOUND: u8 = 10;
+pub(crate) const SFX_CONNECTED: u8 = 11;
+pub(crate) const SFX_DISCONNECTED: u8 = 12;
+pub(crate) const SFX_CONNECTION_LOST: u8 = 13;
 // Kind 14 is still reserved in the Dart-side numbering (do not renumber);
 // the stream-error paths that used it are now handled by the Closed event.
 #[allow(dead_code)]
-const SFX_ERROR: u8 = 14;
-const SFX_MIC_ACTIVATED: u8 = 15;
-const SFX_MIC_MUTED: u8 = 16;
-const SFX_SOUND_MUTED: u8 = 17;
-const SFX_SOUND_RESUMED: u8 = 18;
-const SFX_AWAY_ACTIVATED: u8 = 19;
-const SFX_AWAY_DEACTIVATED: u8 = 20;
-const SFX_CHANNEL_CREATED: u8 = 21;
-const SFX_CHANNEL_DELETED: u8 = 22;
-const SFX_CHANNEL_EDITED: u8 = 23;
-const SFX_CHANNEL_MOVED: u8 = 24;
-const SFX_CHANNELGROUP_CHANGED: u8 = 25;
-const SFX_NEUTRAL_CONN_CONNECTED: u8 = 26;
-const SFX_NEUTRAL_CONN_DISCONNECTED: u8 = 27;
-const SFX_NEUTRAL_CONN_LOST: u8 = 28;
-const SFX_NEUTRAL_MOVED_TO_CURRENT: u8 = 29;
-const SFX_NEUTRAL_MOVED_AWAY: u8 = 30;
-const SFX_NEUTRAL_KICKED_CH_TO_CURRENT: u8 = 31;
-const SFX_NEUTRAL_KICKED_CH_AWAY: u8 = 32;
-const SFX_NEUTRAL_KICKED_SERVER: u8 = 33;
-const SFX_NEUTRAL_BANNED_SERVER: u8 = 34;
-const SFX_NEUTRAL_RECORDING_STARTED: u8 = 35;
-const SFX_NEUTRAL_RECORDING_STOPPED: u8 = 36;
-const SFX_NEUTRAL_RECORDING_ACTIVE: u8 = 37;
+pub(crate) const SFX_ERROR: u8 = 14;
+pub(crate) const SFX_MIC_ACTIVATED: u8 = 15;
+pub(crate) const SFX_MIC_MUTED: u8 = 16;
+pub(crate) const SFX_SOUND_MUTED: u8 = 17;
+pub(crate) const SFX_SOUND_RESUMED: u8 = 18;
+pub(crate) const SFX_AWAY_ACTIVATED: u8 = 19;
+pub(crate) const SFX_AWAY_DEACTIVATED: u8 = 20;
+pub(crate) const SFX_CHANNEL_CREATED: u8 = 21;
+pub(crate) const SFX_CHANNEL_DELETED: u8 = 22;
+pub(crate) const SFX_CHANNEL_EDITED: u8 = 23;
+pub(crate) const SFX_CHANNEL_MOVED: u8 = 24;
+#[allow(dead_code)]
+pub(crate) const SFX_CHANNELGROUP_CHANGED: u8 = 25;
+pub(crate) const SFX_NEUTRAL_CONN_CONNECTED: u8 = 26;
+pub(crate) const SFX_NEUTRAL_CONN_DISCONNECTED: u8 = 27;
+pub(crate) const SFX_NEUTRAL_CONN_LOST: u8 = 28;
+pub(crate) const SFX_NEUTRAL_MOVED_TO_CURRENT: u8 = 29;
+pub(crate) const SFX_NEUTRAL_MOVED_AWAY: u8 = 30;
+pub(crate) const SFX_NEUTRAL_KICKED_CH_TO_CURRENT: u8 = 31;
+pub(crate) const SFX_NEUTRAL_KICKED_CH_AWAY: u8 = 32;
+pub(crate) const SFX_NEUTRAL_KICKED_SERVER: u8 = 33;
+pub(crate) const SFX_NEUTRAL_BANNED_SERVER: u8 = 34;
+#[allow(dead_code)]
+pub(crate) const SFX_NEUTRAL_RECORDING_STARTED: u8 = 35;
+#[allow(dead_code)]
+pub(crate) const SFX_NEUTRAL_RECORDING_STOPPED: u8 = 36;
+pub(crate) const SFX_NEUTRAL_RECORDING_ACTIVE: u8 = 37;
 /// The user-configurable entry sound (Command::PlayEntrySound local echo /
 /// settings-page preview). No builtin — the slot starts empty and is filled
 /// right before playback.
-const SFX_ENTRY_SOUND: u8 = 38;
+pub(crate) const SFX_ENTRY_SOUND: u8 = 38;
 
 /// One parallel SFX playback slot owned by the cpal callback closure.
 /// `kind` is the SFX request id (1..=38, see the consts above);
@@ -1782,7 +1766,7 @@ fn pick_device(host: &cpal::Host, input: bool) -> Option<cpal::Device> {
 /// on the connect path that task also owns the event loop, so its death
 /// would leave the UI without the channel tree. The panic hook still records
 /// the message (flushed to Dart as a Diag event).
-fn restart_output_stream() {
+pub(crate) fn restart_output_stream() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         restart_output_stream_inner();
     }));
@@ -1993,7 +1977,7 @@ fn try_start_output(device: cpal::Device) -> bool {
 
 /// Background task: periodically cleans up stale clients and refreshes the
 /// client-ID snapshot used by the audio callback.
-fn spawn_maintenance_task() {
+pub(crate) fn spawn_maintenance_task() {
     eprintln!("[cpal-stats] maintenance task starting (stats every 5s)");
     RUNTIME.spawn(async {
         let mut cleanup_tick = tokio::time::interval(Duration::from_secs(5));
@@ -2126,7 +2110,7 @@ fn spawn_maintenance_task() {
 }
 
 /// Push one SFX request into the playback queue with a log line.
-fn push_sfx(kind: u8, detail: &str) {
+pub(crate) fn push_sfx(kind: u8, detail: &str) {
     SFX_QUEUE.push(kind);
     eprintln!("[sfx] kind={} {}", kind, detail);
 }
@@ -2134,7 +2118,7 @@ fn push_sfx(kind: u8, detail: &str) {
 /// Tear down the output stream and all playback state. This is the exact
 /// body the disconnect paths used to run inline; it is reused by the
 /// deferred teardown task so a disconnect/error sound can finish playing.
-fn teardown_output_state() {
+pub(crate) fn teardown_output_state() {
     recording::on_disconnect();
     AUDIO_STREAM.lock().unwrap().0 = None;
     crate::clear_sfx_queue();
@@ -2159,7 +2143,7 @@ fn teardown_output_state() {
 /// plus a 400ms margin. Custom samples are capped at 2s, so the stream is
 /// never held longer than ~2.4s. The deferred task re-checks `connected` so
 /// a fast reconnection does not tear down the new connection's buffers.
-fn schedule_sfx_teardown(kind: u8) {
+pub(crate) fn schedule_sfx_teardown(kind: u8) {
     let samples = crate::SFX_SAMPLES.load();
     let len = samples[(kind - 1) as usize]
         .as_ref()
@@ -2185,7 +2169,7 @@ fn schedule_sfx_teardown(kind: u8) {
 /// the active sample finished, then tear it down. Custom samples are capped
 /// at 2s and built-in kick/ban samples are shorter, so 2.4s always lets the
 /// sound finish while staying bounded.
-fn schedule_teardown_after_kick_sfx() {
+pub(crate) fn schedule_teardown_after_kick_sfx() {
     const PRESERVE_MS: u64 = 2400;
     SFX_DEFERRED_TEARDOWN.store(true, Ordering::Relaxed);
     eprintln!("[sfx] kick/ban sound playing, deferred teardown in {}ms", PRESERVE_MS);
@@ -2206,13 +2190,13 @@ fn schedule_teardown_after_kick_sfx() {
 /// notices to one per movement within a short window. Sounds and notices
 /// use separate maps on purpose — a notice must never suppress a sound or
 /// vice versa.
-struct RecentClients {
+pub(crate) struct RecentClients {
     sfx: HashMap<u64, Instant>,
     chat: HashMap<u64, Instant>,
 }
 
 impl RecentClients {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sfx: HashMap::new(),
             chat: HashMap::new(),
@@ -2226,18 +2210,19 @@ impl RecentClients {
     }
 
     /// True when this client already produced a movement sound in the window.
-    fn sfx_dedupe(&mut self, id: u64) -> bool {
+    pub(crate) fn sfx_dedupe(&mut self, id: u64) -> bool {
         Self::seen(&mut self.sfx, id)
     }
 
     /// True when this client already produced a chat notice in the window.
-    fn chat_dedupe(&mut self, id: u64) -> bool {
+    pub(crate) fn chat_dedupe(&mut self, id: u64) -> bool {
         Self::seen(&mut self.chat, id)
     }
 
     /// Non-registering check (e.g. to suppress the auto channel-group sound
     /// right after our own channel move).
-    fn sfx_is_recent(&self, id: u64) -> bool {
+    #[allow(dead_code)]
+    pub(crate) fn sfx_is_recent(&self, id: u64) -> bool {
         self.sfx
             .get(&id)
             .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
@@ -2360,32 +2345,56 @@ fn disconnect_reason_text(reason: &DisconnectReason) -> String {
     }
 }
 
-/// TS3 wire error id of a unified platform error (None for local errors).
-fn ts3_error_code(e: &univox_core::error::Error) -> Option<i32> {
+/// Platform wire error code of a unified error (None for local errors).
+fn univox_error_code(e: &univox_core::error::Error) -> Option<i32> {
     match e {
         univox_core::error::Error::Platform { code, .. } => Some(*code),
         _ => None,
     }
 }
 
-/// 0x030d — the clientmove rejection for a wrong channel password.
-const TS3_ERR_CHANNEL_INVALID_PASSWORD: i32 = 0x030d;
-
-/// Human-readable text for a failed session call (PermOp / SendFailed).
+/// Human-readable text for a failed session call (PermOp / SendFailed / RtmpOp).
 fn error_text(e: &univox_core::error::Error) -> String {
     match e {
         univox_core::error::Error::Permission { missing } => {
             format!("missing permission {missing}")
         }
         univox_core::error::Error::Platform { code, message, .. } => {
-            format!("{message} (0x{code:04x})")
+            format!("{message} ({code})")
         }
         other => format!("{other}"),
     }
 }
 
+fn push_rtmp_op(token: &str, ok: bool, error: Option<String>) {
+    push_diag(&format!(
+        "rtmp op {}: ok={} {}",
+        token,
+        ok,
+        error.as_deref().unwrap_or("")
+    ));
+    STATE.lock().pending_events.push_back(TsEvent::RtmpOp {
+        token: token.to_string(),
+        ok,
+        error,
+    });
+}
+
+fn push_rtmp_ticket_err(token: &str, e: &univox_core::error::Error) {
+    let msg = error_text(e);
+    let code = univox_error_code(e);
+    push_diag(&format!("rtmp ticket {}: err={} code={:?}", token, msg, code));
+    STATE.lock().pending_events.push_back(TsEvent::RtmpTicket {
+        token: token.to_string(),
+        ok: false,
+        ticket: None,
+        error: Some(msg),
+        error_code: code,
+    });
+}
+
 /// Publishes a PermOp answer for a tracked management command.
-fn push_perm_op(token: &str, ok: bool, error: Option<String>) {
+pub(crate) fn push_perm_op(token: &str, ok: bool, error: Option<String>) {
     push_diag(&format!(
         "perm op {}: ok={} {}",
         token,
@@ -2400,11 +2409,7 @@ fn push_perm_op(token: &str, ok: bool, error: Option<String>) {
 }
 
 /// Installs `snapshot` into `current` unless it would destroy live data.
-/// Returns true when `current` changed. An empty snapshot never replaces a
-/// non-empty list: the mirror is briefly emptied while univox rebuilds it
-/// around a temporary disconnect (Book::clear), and on a quiet server that
-/// gap would otherwise persist until the next move event.
-fn apply_snapshot<T: PartialEq>(current: &mut Vec<T>, snapshot: Vec<T>) -> bool {
+pub(crate) fn apply_snapshot<T: PartialEq>(current: &mut Vec<T>, snapshot: Vec<T>) -> bool {
     if snapshot.is_empty() && !current.is_empty() {
         return false;
     }
@@ -2416,9 +2421,7 @@ fn apply_snapshot<T: PartialEq>(current: &mut Vec<T>, snapshot: Vec<T>) -> bool 
 }
 
 /// Channel flavor of [apply_snapshot]: a snapshot without root channels is
-/// as useless as an empty one — every TS3 server has at least one top-level
-/// channel, so a rootless dump means the mirror is incomplete, and clients
-/// (rendered nested under channels in the UI) would all disappear.
+/// incomplete.
 fn apply_channel_snapshot(current: &mut Vec<TsChannel>, snapshot: Vec<TsChannel>) -> bool {
     if !snapshot.is_empty()
         && !snapshot.iter().any(|c| c.parent_id == 0)
@@ -2429,15 +2432,8 @@ fn apply_channel_snapshot(current: &mut Vec<TsChannel>, snapshot: Vec<TsChannel>
     apply_snapshot(current, snapshot)
 }
 
-/// Rebuilds STATE's roster from the book mirror and tells Dart — only when
-/// something actually changed (the reconciler runs this on a fixed cadence;
-/// unconditional pushes would chatter Dart's poll). Gated on the connection
-/// generation so a stale task can never write a newer connection's state.
+/// Rebuilds STATE's roster from the book mirror and tells Dart when changed.
 fn refresh_roster(book: &univox_core::Book, generation: u64) {
-    // Serialized with the connect-time assignment (see ROSTER_SYNC): the
-    // generation check must be re-read under the same gate, otherwise a
-    // task that computed its snapshot before the bump could still win the
-    // race and install stale data after it.
     let _gate = crate::ROSTER_SYNC.lock();
     if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation {
         return;
@@ -2451,39 +2447,28 @@ fn refresh_roster(book: &univox_core::Book, generation: u64) {
     }
 }
 
-/// Voice packets from univox's raw sink: S2C (+ whisper, decoded like
-/// normal voice) are decoded per speaker; C2S echoes are ignored.
-fn on_voice_data(vd: VoiceData) {
-    match vd {
-        VoiceData::S2C { id, from, data, .. } | VoiceData::S2CWhisper { id, from, data, .. } => {
-            contain_panic("voice decode", || {
-                decode_to_client_buffer(from, id, data)
-            });
-        }
-        _ => {}
+/// Voice packets from univox's encrypted UDP receiver.
+fn on_voice_data(pkt: DecodedS2cVoice) {
+    if !pkt.opus.is_empty() {
+        contain_panic("voice decode", || {
+            decode_to_client_buffer(pkt.sender_id as u16, (pkt.seq & 0xFFFF) as u16, pkt.opus.to_vec())
+        });
     }
 }
 
-/// Central per-event handler: refreshes the roster from the book mirror,
-/// pushes the Dart-facing events (chat / poke / notices) and classifies the
-/// channel-event sounds. Returns true when the voice-sink subscription must
-/// be renewed (the supervisor swapped the connection on a reconnect).
 async fn handle_univox_event(
     ev: UxEvent,
-    session: &Arc<Ts3Session>,
+    session: &Arc<UnivoxSession>,
     recent: &mut RecentClients,
     generation: u64,
 ) -> bool {
     if !STATE.lock().connected {
         return false;
     }
-    // An event queued by a previous connection can surface after the new
-    // connection bumped the generation and claimed STATE — the old session's
-    // book must never touch the new roster.
     if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation {
         return false;
     }
-    let own_client = self_clid(session);
+    let own_client = session.self_member_id().as_u64().unwrap_or(0);
     let own_channel = {
         let state = STATE.lock();
         state
@@ -2496,10 +2481,6 @@ async fn handle_univox_event(
     let armed = SFX_ARMED.load(Ordering::Relaxed);
 
     match ev {
-        // A poke is a dedicated message target (notifyclientpoke) and must
-        // NOT show up in the chat — it gets its own event (Dart shows a
-        // system notification). Everything else is a text message routed by
-        // target mode; our own echoes skip the inbound sound.
         UxEvent::MessageCreated { message } => {
             let author = message.author.as_ref().and_then(|a| a.as_u64()).unwrap_or(0);
             let name = message.author_name.clone();
@@ -2537,9 +2518,6 @@ async fn handle_univox_event(
                         .push_back(TsEvent::TextMessage {
                             from_client: name.clone(),
                             from_client_id: author as u32,
-                            // The echo of our own sent PM carries the OTHER
-                            // party here — that is what lets Dart file the
-                            // message under the right conversation.
                             to_client_id: tid.as_u64().unwrap_or(0) as u32,
                             target_mode: 1u8,
                             message: message.content.clone(),
@@ -2548,7 +2526,10 @@ async fn handle_univox_event(
                         push_sfx(SFX_CHAT_INBOUND, &name);
                     }
                 }
-                Some(MessageTarget::Channel(_)) => {
+                Some(MessageTarget::Channel(cid)) => {
+                    if own_channel.is_some() && cid.as_u64() != own_channel {
+                        return false;
+                    }
                     STATE
                         .lock()
                         .pending_events
@@ -2566,13 +2547,11 @@ async fn handle_univox_event(
                 _ => {}
             }
         }
-        // Someone entered the view. Initial dumps are silent (they never
-        // produce events); our own entry is covered by the connected event.
         UxEvent::MemberJoined { member } => {
             let mid = member.id.as_u64().unwrap_or(0);
             let entered_own =
                 member.channel_id.as_ref().and_then(|c| c.as_u64()) == own_channel;
-            let reason = enter_view_reason(&member);
+            let reason = enter_view_reason(&member).or(Some(0));
             refresh_roster(&book, generation);
             if mid == own_client || !armed {
                 return false;
@@ -2602,8 +2581,6 @@ async fn handle_univox_event(
         }
         UxEvent::MemberLeft { id, reason } => {
             let mid = id.as_u64().unwrap_or(0);
-            // The book already dropped the member; the previous roster holds
-            // the nickname and their channel.
             let (nickname, was_channel) = {
                 let state = STATE.lock();
                 match state.clients.iter().find(|c| c.id as u64 == mid) {
@@ -2612,13 +2589,8 @@ async fn handle_univox_event(
                 }
             };
             if mid == own_client {
-                // Our own removal: only kicks and bans produce a sound — the
-                // server closes the connection right after, and the
-                // "disconnected" sound must not stack on top.
                 match &reason {
                     MemberLeftReason::ChannelKicked { .. } => {
-                        // The same kick can also arrive as ClientMoved —
-                        // the window dedupes the double report.
                         if !recent.sfx_dedupe(mid) {
                             push_sfx(SFX_YOU_KICKED_CHANNEL, &nickname);
                         }
@@ -2656,69 +2628,43 @@ async fn handle_univox_event(
             }
             refresh_roster(&book, generation);
         }
-        // Incremental client updates (mute/away/recording/talk-power
-        // echoes). The row carries only the changed fields.
         UxEvent::MemberUpdated { member } => {
             let mid = member.id.as_u64().unwrap_or(0);
-            let in_own =
-                member.channel_id.as_ref().and_then(|c| c.as_u64()) == own_channel;
+            let prev_self_mutes = if mid == own_client {
+                let s = STATE.lock();
+                s.clients
+                    .iter()
+                    .find(|c| c.id as u64 == own_client)
+                    .map(|c| (c.input_muted, c.output_muted))
+            } else {
+                None
+            };
             refresh_roster(&book, generation);
             if !armed {
                 return false;
             }
             if mid == own_client {
-                if let Some(v) = member.extra.get("client_input_muted") {
-                    push_sfx(
-                        if v == "1" { SFX_MIC_MUTED } else { SFX_MIC_ACTIVATED },
-                        "input muted",
-                    );
-                }
-                if let Some(v) = member.extra.get("client_output_muted") {
-                    push_sfx(
-                        if v == "1" { SFX_SOUND_MUTED } else { SFX_SOUND_RESUMED },
-                        "output muted",
-                    );
-                }
-                if member.extra.contains_key("client_away_message")
-                    || member.extra.contains_key("client_away")
-                {
-                    let away = member
-                        .extra
-                        .get("client_away")
-                        .map(|v| v == "1")
-                        .unwrap_or_else(|| {
-                            member
-                                .extra
-                                .get("client_away_message")
-                                .map(|v| !v.is_empty())
-                                .unwrap_or(false)
-                        });
-                    push_sfx(
-                        if away { SFX_AWAY_ACTIVATED } else { SFX_AWAY_DEACTIVATED },
-                        "away",
-                    );
-                }
-                // Joining a channel auto-assigns its default channel group;
-                // the server broadcasts that as an update right after our
-                // own move — not a real group change, so require that no
-                // recent movement of ours is in flight.
-                if member.extra.contains_key("client_channel_group_id")
-                    && !recent.sfx_is_recent(own_client)
-                {
-                    push_sfx(SFX_CHANNELGROUP_CHANGED, "channel group");
-                }
-            } else if in_own {
-                if let Some(v) = member.extra.get("client_is_recording") {
-                    // Incremental row: the key's presence implies a change.
-                    if !recent.sfx_dedupe(mid) {
-                        push_sfx(
-                            if v == "1" {
-                                SFX_NEUTRAL_RECORDING_STARTED
-                            } else {
-                                SFX_NEUTRAL_RECORDING_STOPPED
-                            },
-                            &member.nickname,
-                        );
+                if let Some((prev_in, prev_out)) = prev_self_mutes {
+                    if let Some((new_in, new_out)) = book
+                        .with(|b| {
+                            b.member_states
+                                .get(&member.id)
+                                .map(|st| (st.input_muted, st.output_muted))
+                        })
+                        .flatten()
+                    {
+                        if new_in != prev_in {
+                            push_sfx(
+                                if new_in { SFX_MIC_MUTED } else { SFX_MIC_ACTIVATED },
+                                "input muted",
+                            );
+                        }
+                        if new_out != prev_out {
+                            push_sfx(
+                                if new_out { SFX_SOUND_MUTED } else { SFX_SOUND_RESUMED },
+                                "output muted",
+                            );
+                        }
                     }
                 }
             }
@@ -2738,9 +2684,6 @@ async fn handle_univox_event(
             };
             refresh_roster(&book, generation);
             if mid == own_client {
-                // Self move: voluntary, forced by an admin, or a channel
-                // kick — live captures show reasonid 4 arriving on this very
-                // notification (reasonmsg + invoker attached).
                 let kind = if kicked {
                     2
                 } else if third_party {
@@ -2760,9 +2703,6 @@ async fn handle_univox_event(
                     });
                 if armed {
                     if kicked {
-                        // A server may deliver the same kick as a leftview
-                        // too — MemberLeft plays the sound there, the
-                        // window dedupes the double report.
                         if !recent.sfx_dedupe(mid) {
                             push_sfx(SFX_YOU_KICKED_CHANNEL, "");
                         }
@@ -2772,8 +2712,6 @@ async fn handle_univox_event(
                             "",
                         );
                     }
-                    // Official CLIENT_RECORDING_IN_CHANNEL: entering a
-                    // channel that already has a recorder.
                     if channel_has_recorder(&book, to_channel, own_client) {
                         push_sfx(SFX_NEUTRAL_RECORDING_ACTIVE, "recorder in channel");
                     }
@@ -2782,10 +2720,6 @@ async fn handle_univox_event(
                 let was_own = from_channel == own_channel;
                 let now_own = Some(to_channel) == own_channel;
                 if was_own && !now_own {
-                    // Left our channel: moved by an admin, on their own, or
-                    // kicked out of it (a kick can also surface as leftview
-                    // → MemberLeft; the dedupe windows swallow the double
-                    // report).
                     let sound = if kicked {
                         SFX_NEUTRAL_KICKED_CH_AWAY
                     } else if third_party {
@@ -2816,7 +2750,6 @@ async fn handle_univox_event(
                             });
                     }
                 } else if !was_own && now_own {
-                    // 1 = joined on their own, 2 = moved in, 3 = kicked in.
                     let reason = if kicked {
                         3
                     } else if third_party {
@@ -2850,8 +2783,6 @@ async fn handle_univox_event(
             }
         }
         UxEvent::ChannelCreated { .. } => {
-            // Only live creations land here — the initial channellist and
-            // the subscribe-all replay never emit events.
             if armed {
                 push_sfx(SFX_CHANNEL_CREATED, "");
             }
@@ -2864,7 +2795,6 @@ async fn handle_univox_event(
             refresh_roster(&book, generation);
         }
         UxEvent::ChannelMoved { id, parent, .. } => {
-            // Order-only moves are silent (previous behavior).
             let cid = id.as_u64().unwrap_or(0);
             let new_parent = parent.as_ref().and_then(|p| p.as_u64()).unwrap_or(0);
             let prev_parent = {
@@ -2886,113 +2816,81 @@ async fn handle_univox_event(
             }
             refresh_roster(&book, generation);
         }
-        UxEvent::ServerUpdated { .. } => {
+        UxEvent::ServerUpdated { .. } | UxEvent::RosterSynced => {
             refresh_roster(&book, generation);
         }
-        // The session just (re)primed its book with the login dumps. The
-        // dumps emit no roster events themselves — this is the deterministic
-        // moment to pull the mirror, covering a channellist push that landed
-        // after our connect-time snapshot and the post-reconnect re-prime.
-        UxEvent::RosterSynced => {
-            refresh_roster(&book, generation);
+        UxEvent::RtmpStreamStarted { stream } => {
+            let ts_stream = rtmp_info_to_ts(&stream);
+            crate::rtmp_push::mark_live_if_matching(&ts_stream.stream_id);
+            let mut s = STATE.lock();
+            s.rtmp_streams
+                .retain(|x| x.channel_id != ts_stream.channel_id && x.stream_id != ts_stream.stream_id);
+            s.rtmp_streams.push(ts_stream.clone());
+            s.pending_events
+                .push_back(TsEvent::RtmpStreamStarted { stream: ts_stream });
+            s.pending_events.push_back(TsEvent::RtmpStreamsUpdated {});
         }
-        UxEvent::TemporarilyDisconnected { reason } => {
-            // On reconnect the supervisor re-primes the whole roster as
-            // fresh events; disarm so the resync stays silent.
-            SFX_ARMED.store(false, Ordering::Relaxed);
-            // The output stream stays up during a temporary disconnect (the
-            // supervisor reconnects on its own), so the connection_lost
-            // sound plays through it normally.
-            push_sfx(SFX_CONNECTION_LOST, "temp disconnect");
-            STATE.lock().pending_events.push_back(TsEvent::Error {
-                message: format!("Temp disconnected: {}", disconnect_reason_text(&reason)),
+        UxEvent::RtmpStreamStopped {
+            channel,
+            stream_id,
+            publisher,
+            reason,
+            forced_by,
+        } => {
+            let cid = channel.as_u64().unwrap_or(0) as u32;
+            let pub_id = publisher.as_u64().unwrap_or(0) as u32;
+            let forced = forced_by.and_then(|m| m.as_u64()).map(|v| v as u32);
+            crate::rtmp_push::cancel_if_matches(cid, &stream_id, &reason);
+            let mut s = STATE.lock();
+            s.rtmp_streams
+                .retain(|x| x.channel_id != cid && x.stream_id != stream_id);
+            s.pending_events.push_back(TsEvent::RtmpStreamStopped {
+                channel_id: cid,
+                stream_id,
+                publisher_id: pub_id,
+                reason,
+                forced_by: forced,
             });
-        }
-        UxEvent::Reconnected => {
-            // The supervisor re-primed the book already; refresh, track the
-            // possibly-new client id and re-arm after the burst.
-            let own = self_clid(session) as u32;
-            STATE.lock().own_client_id = own;
-            refresh_roster(&book, generation);
-            // Restart the reconciliation window: the mirror was rebuilt and
-            // the enterview burst re-flies — watch it settle again (also
-            // retires any window the dropped connection left behind).
-            spawn_roster_reconciler(session.clone(), generation);
-            // The supervisor replays its last `update_self` record, but that
-            // record is replaced wholesale on every call — SetMuted followed
-            // by SetAway leaves only the away fields in it. Re-apply the full
-            // triple from our own tracking (no-op when everything is off).
-            let (input, output, away) = {
-                let s = STATE.lock();
-                (s.self_input_muted, s.self_output_muted, s.self_away)
-            };
-            if input || output || away {
-                let session = session.clone();
-                RUNTIME.spawn(async move {
-                    let _ = session
-                        .update_self(SelfUpdate {
-                            input_muted: Some(input),
-                            output_muted: Some(output),
-                            away: Some(away),
-                            away_message: if away { Some("Away".into()) } else { None },
-                            ..Default::default()
-                        })
-                        .await;
-                });
-            }
-            RUNTIME.spawn(async move {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                if STATE.lock().connected {
-                    SFX_ARMED.store(true, Ordering::Relaxed);
-                    push_diag("sfx armed after reconnect settle");
-                }
-            });
-            return true; // renew the voice-sink subscription (new connection)
+            s.pending_events.push_back(TsEvent::RtmpStreamsUpdated {});
         }
         UxEvent::Closed { reason } => {
             let current_gen = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
-            let user_initiated =
-                matches!(reason, DisconnectReason::Requested { .. });
+            let user_initiated = matches!(reason, DisconnectReason::Requested { .. });
             if current_gen == generation && STATE.lock().connected {
+                crate::rtmp_push::cancel_active(&disconnect_reason_text(&reason));
                 {
                     let mut s = STATE.lock();
                     s.connected = false;
+                    s.rtmp_streams.clear();
                     s.pending_events.push_back(TsEvent::Disconnected {
                         reason: disconnect_reason_text(&reason),
                     });
                 }
                 if SFX_SUPPRESS_DISCONNECT.load(Ordering::Relaxed) {
-                    // Kicked/banned: the kick/ban sound just played — keep
-                    // the stream alive until it finished; no extra sound.
                     SFX_SUPPRESS_DISCONNECT.store(false, Ordering::Relaxed);
                     schedule_teardown_after_kick_sfx();
                 } else if !user_initiated {
-                    // Passive disconnect → connection_lost (disconnected is
-                    // reserved for explicit user exit).
                     schedule_sfx_teardown(SFX_CONNECTION_LOST);
                 }
                 *COMMAND_TX.lock() = None;
             }
-        }
-        UxEvent::IdentityLevelIncreased { level } => {
-            push_diag(&format!("identity level increased to {}", level));
         }
         _ => {}
     }
     false
 }
 
-/// Terminates the local state after the session ended without a user
-/// request (supervisor exhausted / loop died). Sounds follow the kick/ban
-/// suppression flag.
+/// Terminates the local state after the session ended without a user request.
 fn finalize_passive_disconnect(generation: u64, reason: &str) {
     let current_gen = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
     if current_gen != generation {
         return;
     }
+    crate::rtmp_push::cancel_active(reason);
     let mut s = STATE.lock();
     s.connected = false;
     s.disconnect_requested = false;
+    s.rtmp_streams.clear();
     s.pending_events.push_back(TsEvent::Disconnected {
         reason: reason.to_string(),
     });
@@ -3006,9 +2904,9 @@ fn finalize_passive_disconnect(generation: u64, reason: &str) {
     *COMMAND_TX.lock() = None;
 }
 
-/// User-requested disconnect: queue the sound first (the handshake waits
-/// for the server's ack), then close the session.
-async fn do_disconnect(session: &Arc<Ts3Session>, generation: u64) {
+/// User-requested disconnect: queue the sound first, then close the session.
+async fn do_disconnect(session: &Arc<UnivoxSession>, generation: u64) {
+    crate::rtmp_push::cancel_active("disconnected");
     schedule_sfx_teardown(SFX_DISCONNECTED);
     let _ = session.disconnect(Some("leaving".to_string())).await;
     let current_gen = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
@@ -3019,13 +2917,14 @@ async fn do_disconnect(session: &Arc<Ts3Session>, generation: u64) {
         });
         s.connected = false;
         s.disconnect_requested = false;
+        s.rtmp_streams.clear();
         drop(s);
         *COMMAND_TX.lock() = None;
     }
 }
 
 async fn event_loop(
-    session: Arc<Ts3Session>,
+    session: Arc<UnivoxSession>,
     mut events: EventStream,
     mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<Command>,
     generation: u64,
@@ -3033,16 +2932,9 @@ async fn event_loop(
     eprintln!("event_loop: started gen={}", generation);
     push_diag(&format!("event_loop: started (gen={})", generation));
     crate::EVENT_LOOP_ALIVE.store(true, Ordering::SeqCst);
-    // `events` arrives pre-subscribed — do_connect creates the stream right
-    // after the handshake so nothing the bus emitted during setup is lost.
-    let mut voice_rx = session.conn().voice_sink_handle().subscribe();
+    let mut voice_rx = session.subscribe_raw_voice();
     let mut recent = RecentClients::new();
     loop {
-        // NOTE: no per-iteration cleanup of the "is talking" heartbeats here.
-        // The maintenance task sweeps TALKING_CLIENTS on its 5s tick — this
-        // loop runs once per voice packet and must stay cheap.
-        // A newer connection owns STATE now — stop draining this old
-        // session's events instead of writing them into the new roster.
         if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation {
             return;
         }
@@ -3065,10 +2957,7 @@ async fn event_loop(
                         match std::panic::AssertUnwindSafe(fut).catch_unwind().await {
                             Ok(resubscribe) => {
                                 if resubscribe {
-                                    // The supervisor swapped the connection
-                                    // on a reconnect — the old sink channel
-                                    // is closed.
-                                    voice_rx = session.conn().voice_sink_handle().subscribe();
+                                    voice_rx = session.subscribe_raw_voice();
                                 }
                             }
                             Err(p) => {
@@ -3079,9 +2968,6 @@ async fn event_loop(
                         }
                     }
                     None => {
-                        // The event stream ended: the supervisor exhausted
-                        // its attempts (Closed was delivered) or the session
-                        // was dropped.
                         eprintln!(
                             "event_loop: event stream ended (gen={})",
                             generation
@@ -3092,11 +2978,9 @@ async fn event_loop(
                 }
             }
             v = voice_rx.recv() => match v {
-                Ok(vd) => on_voice_data(vd),
+                Ok(pkt) => on_voice_data(pkt),
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    // The connection object was swapped; the Reconnected
-                    // event renews the subscription.
                     continue;
                 }
             },
@@ -3120,12 +3004,8 @@ async fn event_loop(
     }
 }
 
-/// Executes one queued command against the session. Returns true when the
-/// event loop should exit (user disconnect).
-/// Splits decoded entry-sound PCM into exact 20 ms opus frames. A partial
-/// final frame (up to 19 ms of audio) is dropped — inaudible next to the
-/// arbitrary cut the user made when picking the file.
-fn entry_sound_frames(pcm: &[f32]) -> Vec<&[f32]> {
+/// Splits decoded entry-sound PCM into exact 20 ms opus frames.
+pub(crate) fn entry_sound_frames(pcm: &[f32]) -> Vec<&[f32]> {
     pcm.chunks(crate::vad::FRAME)
         .filter(|c| c.len() == crate::vad::FRAME)
         .collect()
@@ -3133,28 +3013,36 @@ fn entry_sound_frames(pcm: &[f32]) -> Vec<&[f32]> {
 
 async fn handle_command(
     cmd: Command,
-    session: &Arc<Ts3Session>,
+    session: &Arc<UnivoxSession>,
     generation: u64,
 ) -> bool {
+    let own_id = session.self_member_id().as_u64().unwrap_or(0);
     match cmd {
         Command::SendMessage { target_mode, target_cid, message } => {
             let target = match target_mode {
                 1 => MessageTarget::Direct(MemberId::from_u64(target_cid)),
                 3 => MessageTarget::Server,
-                _ => MessageTarget::Channel(ChannelId::from_u64(0)),
+                _ => {
+                    let cid = if target_cid != 0 {
+                        target_cid
+                    } else {
+                        session
+                            .book()
+                            .with(|b| b.self_member.channel_id.as_ref().and_then(|c| c.as_u64()))
+                            .flatten()
+                            .unwrap_or(1)
+                    };
+                    MessageTarget::Channel(ChannelId::from_u64(cid))
+                }
             };
             let result = session
                 .send_message(target, &univox_core::message::MessageContent::Plain(message))
                 .await;
             match result {
                 Ok(_) => {
-                    // Outbound chat sound (the server echoes the message
-                    // back; the inbound sound skips our own echoes).
                     push_sfx(SFX_CHAT_OUTBOUND, "message sent");
                 }
                 Err(e) => {
-                    // A send the server refused (missing send permission
-                    // etc.) — tell Dart instead of dropping it silently.
                     let reason = error_text(&e);
                     push_diag(&format!("text message rejected: {}", reason));
                     STATE
@@ -3165,23 +3053,27 @@ async fn handle_command(
             }
         }
         Command::MoveChannel { client_id, channel_id, password, token } => {
-            let is_own = client_id as u32 == self_clid(session) as u32;
-            // TS3 expects cpw as base64(sha1(password)); never send
-            // plaintext over the wire.
-            let mut command = Ts3Command::new("clientmove")
-                .param("clid", client_id)
-                .param("cid", channel_id);
-            if let Some(pw) = password.as_deref().filter(|p| !p.is_empty()) {
-                command = command.param("cpw", hash_password(pw));
-            }
-            match session.exec(command).await {
+            let is_own = client_id as u64 == own_id;
+            let result = if is_own {
+                session
+                    .join_voice(&ChannelId::from_u64(channel_id), password.as_deref())
+                    .await
+            } else {
+                session
+                    .move_member(
+                        &MemberId::from_u64(client_id as u64),
+                        &ChannelId::from_u64(channel_id),
+                    )
+                    .await
+            };
+            match result {
                 Ok(_) => {
                     if let Some(t) = token.as_deref() {
                         push_perm_op(t, true, None);
                     }
                 }
                 Err(e) => {
-                    if is_own && ts3_error_code(&e) == Some(TS3_ERR_CHANNEL_INVALID_PASSWORD) {
+                    if is_own && matches!(e, univox_core::error::Error::Auth(_)) {
                         STATE
                             .lock()
                             .pending_events
@@ -3202,8 +3094,6 @@ async fn handle_command(
             }
         }
         Command::SetMuted { input, output } => {
-            // Record the intent before the send: the Reconnected handler
-            // re-applies it, even if this very update was lost.
             let (prev_in, prev_out) = {
                 let mut s = STATE.lock();
                 let prev = (s.self_input_muted, s.self_output_muted);
@@ -3211,30 +3101,31 @@ async fn handle_command(
                 s.self_output_muted = output;
                 prev
             };
-            // Only the changed half goes into the clientupdate: the server
-            // echoes every included key and the MemberUpdated handler plays
-            // one sound per echoed key — sending both toggles both sounds.
             let in_changed = input != prev_in;
             let out_changed = output != prev_out;
             if in_changed || out_changed {
                 let _ = session
-                    .update_self(SelfUpdate {
-                        input_muted: in_changed.then_some(input),
-                        output_muted: out_changed.then_some(output),
-                        ..Default::default()
-                    })
+                    .update_self(
+                        None,
+                        in_changed.then_some(input),
+                        out_changed.then_some(output),
+                    )
                     .await;
             }
         }
         Command::SetAway { away } => {
-            STATE.lock().self_away = away;
-            let _ = session
-                .update_self(SelfUpdate {
-                    away: Some(away),
-                    away_message: if away { Some("Away".into()) } else { None },
-                    ..Default::default()
-                })
-                .await;
+            let prev = {
+                let mut s = STATE.lock();
+                let prev = s.self_away;
+                s.self_away = away;
+                prev
+            };
+            if away != prev && SFX_ARMED.load(Ordering::Relaxed) {
+                push_sfx(
+                    if away { SFX_AWAY_ACTIVATED } else { SFX_AWAY_DEACTIVATED },
+                    "away",
+                );
+            }
         }
         Command::SendPoke { client_id, message } => {
             if let Err(e) = session
@@ -3245,9 +3136,7 @@ async fn handle_command(
             }
         }
         Command::KickClient { client_id, from_server, reason, token } => {
-            if client_id as u32 == self_clid(session) as u32 {
-                // Self-protection: never kick ourselves even if the UI
-                // somehow offered the action.
+            if client_id as u64 == own_id {
                 push_diag("kick client: skipped (cannot kick self)");
                 if let Some(t) = token {
                     push_perm_op(&t, false, Some("cannot kick yourself".into()));
@@ -3276,68 +3165,13 @@ async fn handle_command(
                 }
             }
         }
-        Command::BanClient { client_id, time_seconds, reason, token } => {
-            if reason.is_empty() && time_seconds == 0 {
-                push_diag("ban client: skipped (no reason / permanent-by-accident)");
-                if let Some(t) = token {
-                    push_perm_op(&t, false, Some("skip: empty reason (permanent ban)".into()));
-                }
-            } else if client_id as u32 == self_clid(session) as u32 {
-                push_diag("ban client: skipped (cannot ban self)");
-                if let Some(t) = token {
-                    push_perm_op(&t, false, Some("cannot ban yourself".into()));
-                }
-            } else {
-                push_diag(&format!("ban client {} ({}s): sent", client_id, time_seconds));
-                let result = session
-                    .ban_member(
-                        &MemberId::from_u64(client_id as u64),
-                        if time_seconds > 0 {
-                            Some(Duration::from_secs(time_seconds as u64))
-                        } else {
-                            None // permanent ban
-                        },
-                        Some(reason.as_str()),
-                    )
-                    .await;
-                let ok = result.is_ok();
-                let err = result.as_ref().err().map(error_text);
-                match token {
-                    Some(t) => push_perm_op(&t, ok, err),
-                    None => {
-                        if let Some(e) = err {
-                            push_diag(&format!("ban client {}: {}", client_id, e));
-                        }
-                    }
-                }
+        Command::BanClient { token, .. } => {
+            if let Some(t) = token {
+                push_perm_op(&t, false, Some("Ban is not supported by Univox server".into()));
             }
         }
         // ── Channel management ───────────────────────────────────────
         Command::ChannelCreate { args, token } => {
-            let mut extra: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-            // Family limits: -1 inherited, 0 unlimited, >0 limit — mapped to
-            // the wire flags.
-            match args.max_family_clients {
-                Some(0) => {
-                    extra.insert(
-                        "channel_flag_maxfamilyclients_unlimited".into(),
-                        "1".into(),
-                    );
-                }
-                Some(f) if f < 0 => {
-                    extra.insert(
-                        "channel_flag_inherited_maxfamilyclients".into(),
-                        "1".into(),
-                    );
-                }
-                Some(f) => {
-                    extra.insert("channel_maxfamilyclients".into(), f.to_string());
-                }
-                None => {}
-            }
-            if args.max_clients == Some(0) {
-                extra.insert("channel_flag_maxclients_unlimited".into(), "1".into());
-            }
             let permanence = if args.is_permanent.unwrap_or(false) {
                 Permanence::Permanent
             } else if args.is_semi_permanent.unwrap_or(false) {
@@ -3348,7 +3182,10 @@ async fn handle_command(
             let options = ChannelOptions {
                 kind: univox_core::model::ChannelKind::Voice,
                 name: args.name.clone().unwrap_or_default(),
-                parent: Some(ChannelId::from_u64(args.parent_id.unwrap_or(0) as u64)),
+                parent: args
+                    .parent_id
+                    .filter(|&p| p != 0)
+                    .map(|p| ChannelId::from_u64(p as u64)),
                 topic: args.topic.clone().filter(|t| !t.is_empty()),
                 description: args.description.clone().filter(|d| !d.is_empty()),
                 password: args.password.clone().filter(|p| !p.is_empty()),
@@ -3356,7 +3193,7 @@ async fn handle_command(
                 default_channel: args.is_default.unwrap_or(false),
                 permanence,
                 delete_delay: args.delete_delay.map(|v| Duration::from_secs(v as u64)),
-                extra,
+                extra: Default::default(),
             };
             push_diag(&format!(
                 "channel create under {}: sent",
@@ -3369,77 +3206,24 @@ async fn handle_command(
             }
         }
         Command::ChannelEdit { channel_id, args, token } => {
-            let mut extra: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-            match args.max_family_clients {
-                Some(0) => {
-                    extra.insert(
-                        "channel_flag_maxfamilyclients_unlimited".into(),
-                        "1".into(),
-                    );
-                }
-                Some(f) if f < 0 => {
-                    extra.insert(
-                        "channel_flag_inherited_maxfamilyclients".into(),
-                        "1".into(),
-                    );
-                }
-                Some(f) => {
-                    extra.insert("channel_maxfamilyclients".into(), f.to_string());
-                }
-                None => {}
-            }
-            match args.max_clients {
-                Some(0) => {
-                    extra.insert("channel_flag_maxclients_unlimited".into(), "1".into());
-                }
-                Some(n) if n > 0 => {
-                    extra.insert("channel_maxclients".into(), n.to_string());
-                }
-                _ => {}
-            }
-            // password: None = untouched, Some("") = clear, Some(p) = set.
-            match &args.password {
-                Some(p) if p.is_empty() => {
-                    extra.insert("channel_flag_password".into(), "0".into());
-                }
-                Some(p) => {
-                    extra.insert("channel_flag_password".into(), "1".into());
-                    extra.insert("channel_password".into(), p.clone());
-                }
-                None => {}
-            }
-            if let Some(v) = args.is_permanent {
-                extra.insert("channel_flag_permanent".into(), u8::from(v).to_string());
-            }
-            if let Some(v) = args.is_semi_permanent {
-                extra.insert(
-                    "channel_flag_semi_permanent".into(),
-                    u8::from(v).to_string(),
-                );
-            }
-            if let Some(v) = args.is_default {
-                extra.insert("channel_flag_default".into(), u8::from(v).to_string());
-            }
-            if let Some(v) = args.delete_delay {
-                extra.insert("channel_delete_delay".into(), v.to_string());
-            }
-            // Edit-only knobs ride the extra passthrough (channeledit).
-            if let Some(v) = args.needed_talk_power {
-                extra.insert("channel_needed_talk_power".into(), v.to_string());
-            }
-            if let Some(v) = args.order {
-                extra.insert("channel_order".into(), v.to_string());
-            }
-            let options = ChannelOptions {
-                kind: univox_core::model::ChannelKind::Voice,
-                name: args.name.clone().unwrap_or_default(),
-                topic: args.topic.clone(),
-                description: args.description.clone(),
-                ..Default::default()
+            let permanent = match (args.is_permanent, args.is_semi_permanent) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) | (Some(false), None) => Some(false),
+                _ => None,
             };
+            let user_limit = args.max_clients.map(|v| if v <= 0 { 0 } else { v as u64 });
             push_diag(&format!("channel edit {}: sent", channel_id));
             let result = session
-                .edit_channel(&ChannelId::from_u64(channel_id as u64), options)
+                .update_channel(
+                    channel_id as u64,
+                    args.name.clone(),
+                    args.topic.clone(),
+                    args.description.clone(),
+                    args.password.clone(),
+                    permanent,
+                    user_limit,
+                    args.order.map(u64::from),
+                )
                 .await;
             match result {
                 Ok(_) => push_perm_op(&token, true, None),
@@ -3447,23 +3231,14 @@ async fn handle_command(
             }
         }
         Command::ServerEdit { args, token } => {
-            let mut command = Ts3Command::new("serveredit");
-            if let Some(v) = &args.name {
-                command = command.param("virtualserver_name", v);
-            }
-            // None = untouched, Some("") = clear, Some(p) = set (the server
-            // hashes plaintext passwords on serveredit).
-            if let Some(p) = &args.password {
-                command = command.param("virtualserver_password", p);
-            }
-            if let Some(v) = args.max_clients {
-                command = command.param("virtualserver_maxclients", v);
-            }
-            if let Some(v) = &args.welcome_message {
-                command = command.param("virtualserver_welcomemessage", v);
-            }
+            let srv = UxServer {
+                name: args.name.clone().unwrap_or_default(),
+                host_message: args.welcome_message.clone(),
+                member_limit: args.max_clients.map(u64::from).unwrap_or(0),
+                ..Default::default()
+            };
             push_diag("server edit: sent");
-            let result = session.exec(command).await;
+            let result = session.edit_server(&srv).await;
             match result {
                 Ok(_) => push_perm_op(&token, true, None),
                 Err(e) => push_perm_op(&token, false, Some(error_text(&e))),
@@ -3483,178 +3258,95 @@ async fn handle_command(
             }
         }
         Command::ChannelMove { channel_id, parent_id, order, token } => {
-            push_diag(&format!(
-                "channel move {} -> {} (order {:?}): sent",
-                channel_id, parent_id, order
-            ));
-            // Omitting `order` appends the channel at the end (server
-            // default) — the reason this is an exec instead of the typed
-            // move_channel (which always sends order=0).
-            let mut command = Ts3Command::new("channelmove")
-                .param("cid", channel_id as u64)
-                .param("cpid", parent_id as u64);
-            if let Some(o) = order {
-                command = command.param("order", o as u64);
-            }
-            match session.exec(command).await {
-                Ok(_) => push_perm_op(&token, true, None),
-                Err(e) => push_perm_op(&token, false, Some(error_text(&e))),
+            let current_parent = session
+                .book()
+                .channel(&ChannelId::from_u64(channel_id as u64))
+                .and_then(|c| c.parent_id)
+                .and_then(|p| p.as_u64())
+                .unwrap_or(0);
+            if current_parent != parent_id as u64 {
+                push_perm_op(
+                    &token,
+                    false,
+                    Some("Changing channel parent is not supported by Univox server".into()),
+                );
+            } else {
+                let result = session
+                    .update_channel(
+                        channel_id as u64,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        order.map(u64::from),
+                    )
+                    .await;
+                push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
             }
         }
         // ── Permission management ────────────────────────────────────
         Command::ServerGroupAddClient { sgid, dbid, token } => {
+            let role = if sgid == UNIVOX_ADMIN_GROUP_ID {
+                MemberRole::Admin
+            } else {
+                MemberRole::Member
+            };
             let result = session
-                .assign_role(&MemberId::from_u64(dbid), &univox_core::id::RoleId::from_u64(sgid))
+                .set_member_role(&MemberId::from_u64(dbid), role)
                 .await;
             push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
         }
         Command::ServerGroupDelClient { sgid, dbid, token } => {
-            let result = session
-                .revoke_role(&MemberId::from_u64(dbid), &univox_core::id::RoleId::from_u64(sgid))
-                .await;
-            push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        }
-        Command::ChannelGroupSet { cgid, cid, dbid, token } => {
-            let result = session
-                .exec(
-                    Ts3Command::new("channelgroupaddclient")
-                        .param("cgid", cgid)
-                        .param("cid", cid)
-                        .param("cldbid", dbid),
-                )
-                .await;
-            push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        }
-        Command::ChannelGroupClear { cid, dbid, token } => {
-            let result = session
-                .exec(
-                    Ts3Command::new("channelgroupdelclient")
-                        .param("cid", cid)
-                        .param("cldbid", dbid),
-                )
-                .await;
-            push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        }
-        Command::GrantChannelPerm { cid, dbid, permsid, value, token } => {
-            let result = session
-                .exec(
-                    Ts3Command::new("channelclientaddperm")
-                        .param("cid", cid)
-                        .param("cldbid", dbid)
-                        .param("permsid", &permsid)
-                        .param("permvalue", value),
-                )
-                .await;
-            push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        }
-        Command::RevokeChannelPerm { cid, dbid, permsid, token } => {
-            let result = session
-                .exec(
-                    Ts3Command::new("channelclientdelperm")
-                        .param("cid", cid)
-                        .param("cldbid", dbid)
-                        .param("permsid", &permsid),
-                )
-                .await;
-            push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        }
-        Command::GrantServerPerm { dbid, permsid, value, token } => {
-            let result = session
-                .exec(
-                    Ts3Command::new("clientaddperm")
-                        .param("cldbid", dbid)
-                        .param("permsid", &permsid)
-                        .param("permvalue", value),
-                )
-                .await;
-            push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        }
-        Command::RevokeServerPerm { dbid, permsid, token } => {
-            let result = session
-                .exec(
-                    Ts3Command::new("clientdelperm")
-                        .param("cldbid", dbid)
-                        .param("permsid", &permsid),
-                )
-                .await;
-            push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        }
-        Command::RefreshGroups => {
-            refresh_group_lists(session).await;
-            push_diag("perm: re-requested server/channel group lists");
-        }
-        Command::SyncRoster { probe_channels, probe_clients } => {
-            // Best-effort re-request of the dumps the mirror is still
-            // missing; the pump applies the response rows to the book and
-            // the next reconciler tick publishes them. Permission denials
-            // (plain guests) are expected — one diag line, no retry.
-            if probe_channels {
-                match session.exec(Ts3Command::new("channellist").opt("topic")).await {
-                    Ok(rows) => {
-                        push_diag(&format!("roster probe: channellist {} rows", rows.len()))
-                    }
-                    Err(e) => push_diag(&format!(
-                        "roster probe: channellist failed: {}",
-                        error_text(&e)
-                    )),
-                }
-            }
-            if probe_clients {
-                match session
-                    .exec(
-                        Ts3Command::new("clientlist")
-                            .opt("uid")
-                            .opt("away")
-                            .opt("voice")
-                            .opt("groups"),
-                    )
-                    .await
-                {
-                    Ok(rows) => {
-                        push_diag(&format!("roster probe: clientlist {} rows", rows.len()))
-                    }
-                    Err(e) => push_diag(&format!(
-                        "roster probe: clientlist failed: {}",
-                        error_text(&e)
-                    )),
-                }
+            if sgid == UNIVOX_ADMIN_GROUP_ID {
+                let result = session
+                    .set_member_role(&MemberId::from_u64(dbid), MemberRole::Member)
+                    .await;
+                push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
+            } else {
+                push_perm_op(&token, false, Some("Cannot remove default Member role".into()));
             }
         }
-        Command::UsePrivilegeKey { token, op_token } => {
-            // Redeem a privilege key after connecting — the same command the
-            // official client sends for "Use Privilege Key".
-            let result = session.use_privilege_key(&token).await;
+        Command::ChannelGroupSet { token, .. }
+        | Command::ChannelGroupClear { token, .. }
+        | Command::GrantChannelPerm { token, .. }
+        | Command::RevokeChannelPerm { token, .. }
+        | Command::GrantServerPerm { token, .. }
+        | Command::RevokeServerPerm { token, .. } => {
             push_perm_op(
-                &op_token,
-                result.is_ok(),
-                result.as_ref().err().map(error_text),
+                &token,
+                false,
+                Some("Granular TS3 permissions are not supported by Univox server".into()),
             );
         }
-        Command::OwnPermList => {
-            refresh_own_perms(session).await;
+        Command::RefreshGroups => {
+            STATE.lock().server_groups = univox_role_groups();
         }
+        Command::SyncRoster { .. } => {
+            refresh_roster(&session.book(), generation);
+        }
+        Command::UsePrivilegeKey { op_token, .. } => {
+            push_perm_op(
+                &op_token,
+                false,
+                Some("Privilege keys are supplied via admin token at connect time".into()),
+            );
+        }
+        Command::OwnPermList => {}
         // ── File transfers ───────────────────────────────────────────
-        Command::FtList { cid, path, password, token } => {
+        Command::FtList { cid, path, password: _, token } => {
             push_diag(&format!("ft list {}: request cid={} path={}", token, cid, path));
-            let result = session
-                .list_files(&ChannelId::from_u64(cid), &path, password.as_deref())
-                .await;
+            let result = session.list_files(&ChannelId::from_u64(cid), &path).await;
             match result {
                 Ok(rows) => {
                     let entries: Vec<TsFtEntry> = rows
-                        .iter()
+                        .into_iter()
                         .map(|r| TsFtEntry {
-                            name: r.get("name").unwrap_or("").to_string(),
-                            size: r.get("size").and_then(|v| v.parse().ok()).unwrap_or(0),
-                            // Unix seconds; -1 when the server sent none.
-                            datetime: r
-                                .get("datetime")
-                                .and_then(|v| v.parse().ok())
-                                .unwrap_or(-1),
-                            // Wire type: 0 = directory, 1 = file (verified
-                            // against a live 3.13.8 server — univox's
-                            // create_dir_shows_in_listing test pins it).
-                            is_file: r.get("type").map(|t| t == "1").unwrap_or(true),
+                            name: r.name,
+                            size: r.size,
+                            datetime: r.modified_at as i64,
+                            is_file: !r.is_dir,
                         })
                         .collect();
                     STATE
@@ -3679,84 +3371,167 @@ async fn handle_command(
                 }
             }
         }
-        Command::FtCreateDir { cid, dirname, password, token } => {
+        Command::FtCreateDir { cid, dirname, password: _, token } => {
             push_diag(&format!("ft mkdir {}: dirname={}", token, dirname));
-            let result = session
-                .create_dir(&ChannelId::from_u64(cid), &dirname, password.as_deref())
-                .await;
+            let result = session.make_dir(&ChannelId::from_u64(cid), &dirname).await;
             push_perm_op_like_ft(&token, result.is_ok(), result.as_ref().err().map(error_text));
         }
-        Command::FtDelete { cid, names, password, token } => {
+        Command::FtDelete { cid, names, password: _, token } => {
             push_diag(&format!("ft delete {}: {} path(s)", token, names.len()));
-            // One typed call per entry (univox deletes a single file per
-            // command); they run in order and the first failure decides the
-            // reported result.
             let mut result: univox_core::error::Result<()> = Ok(());
             for name in &names {
-                result = session
-                    .delete_file(&ChannelId::from_u64(cid), name, password.as_deref())
-                    .await;
+                result = session.delete_file(&ChannelId::from_u64(cid), name).await;
                 if result.is_err() {
                     break;
                 }
             }
             push_perm_op_like_ft(&token, result.is_ok(), result.as_ref().err().map(error_text));
         }
-        Command::FtDownload { cid, path, password, task_id } => {
+        Command::FtDownload { cid, path, password: _, task_id } => {
             push_diag(&format!(
                 "ft download task={} cid={} path={}",
                 task_id, cid, path
             ));
             match session
-                .download_file_stream(&ChannelId::from_u64(cid), &path, password.as_deref())
+                .init_download_ticket(&ChannelId::from_u64(cid), &path)
                 .await
             {
-                Ok(dl) => spawn_download_task(task_id, dl),
+                Ok(ticket) => spawn_download_task(task_id, ticket, session.control_peer_addr()),
                 Err(e) => crate::finish_ft_task(task_id, false, Some(error_text(&e))),
             }
         }
-        Command::FtUpload { cid, path, password, task_id } => {
+        Command::FtUpload { cid, path, password: _, task_id } => {
             push_diag(&format!(
                 "ft upload task={} cid={} path={}",
                 task_id, cid, path
             ));
-            let total = FT_TASKS
+            let (total, src) = FT_TASKS
                 .get(&task_id)
-                .map(|t| t.total.load(Ordering::Relaxed))
-                .unwrap_or(0);
+                .map(|t| (t.total.load(Ordering::Relaxed), t.local_path.clone()))
+                .unwrap_or((0, String::new()));
             match session
-                .upload_file_stream(
-                    &ChannelId::from_u64(cid),
-                    &path,
-                    total,
-                    password.as_deref(),
-                )
+                .init_upload_ticket(&ChannelId::from_u64(cid), &path, total, true)
                 .await
             {
-                Ok(up) => spawn_upload_task(task_id, up, {
-                    FT_TASKS
-                        .get(&task_id)
-                        .map(|t| t.local_path.clone())
-                        .unwrap_or_default()
-                }),
+                Ok(ticket) => {
+                    spawn_upload_task(task_id, ticket, session.control_peer_addr(), src, total)
+                }
                 Err(e) => crate::finish_ft_task(task_id, false, Some(error_text(&e))),
             }
+        }
+        // ── RTMP 1.0 channel streaming ───────────────────────────────
+        Command::RtmpRefreshStreams => {
+            if let Ok(list) = session.rtmp_streams(None).await {
+                let mut s = STATE.lock();
+                s.rtmp_streams = list.iter().map(rtmp_info_to_ts).collect();
+                s.pending_events.push_back(TsEvent::RtmpStreamsUpdated {});
+            }
+        }
+        Command::RtmpPublishInit {
+            cid,
+            title,
+            password,
+            token,
+        } => {
+            match session
+                .init_rtmp_publish(&ChannelId::from_u64(cid), &title, password.as_deref())
+                .await
+            {
+                Ok(ticket) => {
+                    let ts_ticket = rtmp_ticket_to_ts(&ticket);
+                    crate::rtmp_push::set_external_status(&ts_ticket);
+                    STATE.lock().pending_events.push_back(TsEvent::RtmpTicket {
+                        token,
+                        ok: true,
+                        ticket: Some(ts_ticket),
+                        error: None,
+                        error_code: None,
+                    });
+                }
+                Err(e) => push_rtmp_ticket_err(&token, &e),
+            }
+        }
+        Command::RtmpPublishFile {
+            cid,
+            title,
+            password,
+            file_path,
+            loop_video,
+            token,
+        } => {
+            match session
+                .init_rtmp_publish(&ChannelId::from_u64(cid), &title, password.as_deref())
+                .await
+            {
+                Ok(ticket) => {
+                    let ts_ticket = rtmp_ticket_to_ts(&ticket);
+                    STATE.lock().pending_events.push_back(TsEvent::RtmpTicket {
+                        token,
+                        ok: true,
+                        ticket: Some(ts_ticket.clone()),
+                        error: None,
+                        error_code: None,
+                    });
+                    let sess_weak = Arc::downgrade(session);
+                    let on_stopped = Arc::new(move || {
+                        if let Some(sess) = sess_weak.upgrade() {
+                            RUNTIME.spawn(async move {
+                                let _ = sess
+                                    .stop_rtmp_stream(&ChannelId::from_u64(cid), None)
+                                    .await;
+                            });
+                        }
+                    });
+                    crate::rtmp_push::start_file_push(ts_ticket, file_path, loop_video, on_stopped);
+                }
+                Err(e) => push_rtmp_ticket_err(&token, &e),
+            }
+        }
+        Command::RtmpPlayInit {
+            cid,
+            password,
+            token,
+        } => {
+            match session
+                .init_rtmp_play(&ChannelId::from_u64(cid), password.as_deref())
+                .await
+            {
+                Ok(ticket) => {
+                    let ts_ticket = rtmp_ticket_to_ts(&ticket);
+                    STATE.lock().pending_events.push_back(TsEvent::RtmpTicket {
+                        token,
+                        ok: true,
+                        ticket: Some(ts_ticket),
+                        error: None,
+                        error_code: None,
+                    });
+                }
+                Err(e) => push_rtmp_ticket_err(&token, &e),
+            }
+        }
+        Command::RtmpStop { cid, reason, token } => {
+            crate::rtmp_push::cancel_if_matches(
+                cid as u32,
+                "",
+                if reason.is_empty() { "stopped" } else { &reason },
+            );
+            let res = session
+                .stop_rtmp_stream(
+                    &ChannelId::from_u64(cid),
+                    (!reason.is_empty()).then_some(reason.as_str()),
+                )
+                .await;
+            push_rtmp_op(&token, res.is_ok(), res.as_ref().err().map(error_text));
         }
         Command::Disconnect => {
             do_disconnect(session, generation).await;
             return true;
         }
         Command::SendAudio { data } => {
-            // While the entry sound is on the air the live mic is suppressed
-            // (analyze-only keeps the level meter and VAD learning alive) —
-            // injected and live packets must not interleave.
             if ENTRY_SOUND_PLAYING.load(Ordering::Relaxed) {
                 MIC_PIPELINE.lock().analyze_only(&data);
                 return false;
             }
-            // The pipeline decides (VAD), gains (AGC + slider) and encodes;
-            // only the network sends happen out here, so the session is
-            // never touched under the pipeline lock.
             let bursts = {
                 let mut pipe = MIC_PIPELINE.lock();
                 pipe.push_samples(&data);
@@ -3770,78 +3545,49 @@ async fn handle_command(
                 }
                 bursts
             };
-            let conn = session.conn();
             for burst in bursts {
                 let n = burst.packets.len();
                 for (i, (_seq, opus)) in burst.packets.into_iter().enumerate() {
-                    // Recording tap: our own uplink frames, back-filled so
-                    // keys stay strictly ascending across a preroll burst.
-                    // Skipped when the back-fill would underflow (the very
-                    // first frames of a session).
                     let slot = PLAYED_SAMPLES.load(Ordering::Relaxed) / FRAME_SIZE;
                     let back = (n - 1 - i) as u64;
                     if slot >= back {
                         recording::push_mic(slot - back, &opus);
                     }
-                    // Codec byte + opus payload; the connection actor
-                    // prepends the voice sequence id.
-                    let mut content = Vec::with_capacity(1 + opus.len());
-                    content.push(univox_ts3_proto::CODEC_OPUS_VOICE);
-                    content.extend_from_slice(&opus);
-                    conn.send_voice(content, PacketType::Voice).await;
+                    let _ = session.send_raw_voice(&opus).await;
                     crate::VOICE_ACTIVE.store(true, Ordering::Relaxed);
                 }
             }
         }
         Command::PlayEntrySound { data, echo } => {
-            // Broadcast the user's entry sound. Local echo first (only when
-            // the user wants it): install the samples as SFX kind 38 and
-            // let the output mixer play them (the same path the settings
-            // preview uses). The uplink is paced from a dedicated task so
-            // this loop keeps servicing events and commands meanwhile; the
-            // connection actor assigns the voice sequence numbers, as for
-            // SendAudio.
             ENTRY_SOUND_PLAYING.store(true, Ordering::Relaxed);
             if echo {
                 let guard = crate::SFX_SAMPLES.load();
                 let mut next = (**guard).clone();
                 drop(guard);
-                next[(SFX_ENTRY_SOUND - 1) as usize] =
-                    Some(std::sync::Arc::new(data.clone()));
+                next[(SFX_ENTRY_SOUND - 1) as usize] = Some(std::sync::Arc::new(data.clone()));
                 crate::SFX_SAMPLES.store(std::sync::Arc::new(next));
                 if AUDIO_STREAM.lock().unwrap().0.is_none() {
                     restart_output_stream();
                 }
                 push_sfx(SFX_ENTRY_SOUND, "entry sound local echo");
             }
-            let conn = session.conn();
+            let sess_audio = Arc::clone(session);
             let total_ms = data.len() as u64 * 1000 / 48_000;
             RUNTIME.spawn(async move {
                 match opus_rs::OpusEncoder::new(48000, 1, opus_rs::Application::Voip) {
                     Ok(mut encoder) => {
-                        // A dead connection (disconnect mid-sound) or a fast
-                        // reconnect would otherwise keep the stale task
-                        // sending: bail out once the generation moved on.
-                        let generation =
-                            crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
+                        let generation = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
                         let mut enc_buf = [0u8; 4000];
                         let mut ticker = tokio::time::interval(Duration::from_millis(20));
-                        ticker
-                            .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                        ticker.tick().await; // interval fires immediately — consume
+                        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                        ticker.tick().await;
                         for frame in entry_sound_frames(&data) {
-                            if crate::CONNECTION_GENERATION.load(Ordering::SeqCst)
-                                != generation
-                            {
+                            if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation {
                                 break;
                             }
                             match encoder.encode(frame, crate::vad::FRAME, &mut enc_buf) {
                                 Ok(len) => {
-                                    // Codec byte + opus payload, as in SendAudio.
-                                    let mut content = Vec::with_capacity(1 + len);
-                                    content.push(univox_ts3_proto::CODEC_OPUS_VOICE);
-                                    content.extend_from_slice(&enc_buf[..len]);
-                                    conn.send_voice(content, PacketType::Voice).await;
+                                    let _ = sess_audio.send_raw_voice(&enc_buf[..len]).await;
                                 }
                                 Err(e) => eprintln!("[entry] opus encode error: {}", e),
                             }
@@ -3860,7 +3606,7 @@ async fn handle_command(
 
 /// FtOp answers share the PermOp shape but are matched by ft_service.dart —
 /// same publish path, clearer call sites.
-fn push_perm_op_like_ft(token: &str, ok: bool, error: Option<String>) {
+pub(crate) fn push_perm_op_like_ft(token: &str, ok: bool, error: Option<String>) {
     push_diag(&format!(
         "ft op {}: ok={} {}",
         token,
@@ -3905,7 +3651,16 @@ pub extern "system" fn Java_com_senlinjun_nek0_KeepAliveService_tsDisconnect(
     // Fallback: if the event loop is dead, take the session from stash
     // and do a synchronous block_on disconnect directly.
     if let Some(session) = crate::CONNECTION_STASH.lock().take() {
-        let _ = RUNTIME.block_on(session.disconnect(Some("leaving".to_string())));
+        match session {
+            crate::ActiveSession::Ts3(s) => {
+                use univox_core_ts3::session::Session as _;
+                let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
+            }
+            crate::ActiveSession::Univox(s) => {
+                use univox_core::session::Session as _;
+                let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
+            }
+        }
         let mut s = STATE.lock();
         s.connected = false;
         s.disconnect_requested = false;
@@ -3939,7 +3694,16 @@ pub extern "C" fn ts_disconnect() -> *mut c_char {
             let _ = tx.send(crate::Command::Disconnect);
         }
     } else if let Some(session) = crate::CONNECTION_STASH.lock().take() {
-        let _ = RUNTIME.block_on(session.disconnect(Some("leaving".to_string())));
+        match session {
+            crate::ActiveSession::Ts3(s) => {
+                use univox_core_ts3::session::Session as _;
+                let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
+            }
+            crate::ActiveSession::Univox(s) => {
+                use univox_core::session::Session as _;
+                let _ = RUNTIME.block_on(s.disconnect(Some("leaving".to_string())));
+            }
+        }
         let mut s = STATE.lock();
         s.connected = false;
         s.disconnect_requested = false;
@@ -4097,7 +3861,7 @@ pub extern "C" fn ts_get_clients() -> *mut c_char {
 // ─── Send Message ───────────────────────────────────────────────────
 
 #[no_mangle]
-pub extern "C" fn ts_send_channel_message(_cid: u32, msg: *const c_char) -> u8 {
+pub extern "C" fn ts_send_channel_message(cid: u32, msg: *const c_char) -> u8 {
     let msg = unsafe { std::ffi::CStr::from_ptr(msg) }
         .to_string_lossy()
         .into_owned();
@@ -4109,7 +3873,7 @@ pub extern "C" fn ts_send_channel_message(_cid: u32, msg: *const c_char) -> u8 {
         if tx
             .send(Command::SendMessage {
                 target_mode: 2,
-                target_cid: 0,
+                target_cid: cid as u64,
                 message: msg,
             })
             .is_ok()
@@ -5294,7 +5058,7 @@ fn family_limits(v: Option<i32>) -> (Option<i32>, Option<bool>, Option<bool>) {
 }
 
 /// Returns true when a connected command queue exists (drains into `tx`).
-fn try_send_cmd(cmd: Command) -> bool {
+pub(crate) fn try_send_cmd(cmd: Command) -> bool {
     if !STATE.lock().connected {
         return false;
     }
@@ -5759,92 +5523,13 @@ pub extern "C" fn ts_ft_download(
 /// internally. Returns the task id (>0) for progress/cancel tracking, 0 when
 /// not queued (not connected, malformed uid).
 #[no_mangle]
-pub extern "C" fn ts_download_avatar(uid: *const c_char, dest: *const c_char) -> u32 {
-    if !ft_ready() || dest.is_null() {
-        return 0;
-    }
-    let uid = unsafe { cstr_to_string(uid) };
-    if uid.is_empty() {
-        return 0;
-    }
-    let dest = unsafe { cstr_to_string(dest) };
-    if dest.is_empty() {
-        return 0;
-    }
-    let task_id = ft_new_task(FT_KIND_DOWNLOAD, "avatar".to_string(), dest.clone(), 0);
-    ft_push_started(task_id);
-    let Some(session) = crate::CONNECTION_STASH.lock().clone() else {
-        crate::finish_ft_task(task_id, false, Some("event loop unavailable".into()));
-        return task_id;
-    };
-    RUNTIME.spawn(async move {
-        match session.download_avatar_by_uid(&uid).await {
-            Ok(Some(bytes)) => {
-                let written = (|| -> std::io::Result<usize> {
-                    if let Some(parent) = std::path::Path::new(&dest).parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    std::fs::write(&dest, &bytes)?;
-                    Ok(bytes.len())
-                })();
-                match written {
-                    Ok(n) => {
-                        if let Some(t) = FT_TASKS.get(&task_id) {
-                            t.total.store(n as u64, Ordering::Relaxed);
-                            t.done.store(n as u64, Ordering::Relaxed);
-                        }
-                        crate::finish_ft_task(task_id, true, None);
-                    }
-                    Err(e) => crate::finish_ft_task(task_id, false, Some(format!("{e}"))),
-                }
-            }
-            Ok(None) => crate::finish_ft_task(task_id, false, Some("no avatar set".into())),
-            Err(e) => crate::finish_ft_task(task_id, false, Some(error_text(&e))),
-        }
-    });
-    task_id
+pub extern "C" fn ts_download_avatar(_uid: *const c_char, _dest: *const c_char) -> u32 {
+    0
 }
 
-/// Starts uploading the local file `src` as our own avatar. univox writes
-/// the file into the channel-0 storage under `/avatar_<hash>` AND announces
-/// the MD5 via clientupdate (`client_flag_avatar`) — without the announce
-/// the new avatar never becomes visible to other clients. Returns the task
-/// id (>0) for progress/cancel tracking, 0 when not queued (not connected,
-/// missing source file).
 #[no_mangle]
-pub extern "C" fn ts_upload_avatar(uid: *const c_char, src: *const c_char) -> u32 {
-    let _ = uid; // univox announces under the session's own identity
-    if !ft_ready() || src.is_null() {
-        return 0;
-    }
-    let src = unsafe { cstr_to_string(src) };
-    let meta = std::fs::metadata(&src);
-    // Only existing local files are accepted.
-    if src.is_empty() || meta.as_ref().map(|m| !m.is_file()).unwrap_or(true) {
-        return 0;
-    }
-    let total = meta.map(|m| m.len()).unwrap_or(0);
-    let task_id = ft_new_task(FT_KIND_UPLOAD, "avatar".to_string(), src.clone(), total);
-    ft_push_started(task_id);
-    let Some(session) = crate::CONNECTION_STASH.lock().clone() else {
-        crate::finish_ft_task(task_id, false, Some("event loop unavailable".into()));
-        return task_id;
-    };
-    RUNTIME.spawn(async move {
-        match std::fs::read(&src) {
-            Ok(data) => match session.upload_avatar(&data).await {
-                Ok(()) => {
-                    if let Some(t) = FT_TASKS.get(&task_id) {
-                        t.done.store(data.len() as u64, Ordering::Relaxed);
-                    }
-                    crate::finish_ft_task(task_id, true, None);
-                }
-                Err(e) => crate::finish_ft_task(task_id, false, Some(error_text(&e))),
-            },
-            Err(e) => crate::finish_ft_task(task_id, false, Some(format!("{e}"))),
-        }
-    });
-    task_id
+pub extern "C" fn ts_upload_avatar(_uid: *const c_char, _src: *const c_char) -> u32 {
+    0
 }
 
 /// Starts uploading the local file `src` to the remote path. Returns the
@@ -5899,47 +5584,131 @@ pub extern "C" fn ts_ft_upload(
 /// tracked (an orphan is harmless and overwritten by the next upload).
 /// Returns 1 when queued, 0 when not connected / malformed uid / token.
 #[no_mangle]
-pub extern "C" fn ts_delete_avatar(uid: *const c_char, token: *const c_char) -> u8 {
-    if !ft_ready() || token.is_null() {
-        return 0;
+pub extern "C" fn ts_delete_avatar(_uid: *const c_char, token: *const c_char) -> u8 {
+    if !token.is_null() {
+        let token = unsafe { cstr_to_string(token) };
+        if !token.is_empty() {
+            push_perm_op(&token, false, Some("Avatars are not supported by Univox server".into()));
+        }
     }
-    let uid = unsafe { cstr_to_string(uid) };
-    if uid.is_empty() {
+    0
+}
+
+// ─── RTMP 1.0 channel streaming FFI ─────────────────────────────────
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_get_streams() -> *mut c_char {
+    let state = STATE.lock();
+    if !state.connected {
+        return to_c_str("[]".to_string());
+    }
+    to_c_str(serde_json::to_string(&state.rtmp_streams).unwrap_or_else(|_| "[]".into()))
+}
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_refresh_streams() -> u8 {
+    try_send_cmd(Command::RtmpRefreshStreams) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_publish_init(
+    cid: u32,
+    title: *const c_char,
+    password: *const c_char,
+    token: *const c_char,
+) -> u8 {
+    if !ft_ready() || token.is_null() {
         return 0;
     }
     let token = unsafe { cstr_to_string(token) };
     if token.is_empty() {
         return 0;
     }
-    let Some(session) = crate::CONNECTION_STASH.lock().clone() else {
+    let title = unsafe { cstr_to_string(title) };
+    let password = ft_password(password);
+    try_send_cmd(Command::RtmpPublishInit {
+        cid: cid as u64,
+        title,
+        password,
+        token,
+    }) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_publish_file(
+    cid: u32,
+    title: *const c_char,
+    password: *const c_char,
+    file_path: *const c_char,
+    loop_video: u8,
+    token: *const c_char,
+) -> u8 {
+    if !ft_ready() || token.is_null() || file_path.is_null() {
         return 0;
-    };
-    RUNTIME.spawn(async move {
-        // Resolve the stored avatar path: uid → database id → clientinfo's
-        // base64HashClientUID → /avatar_<hash>.
-        let path = (|| async {
-            let dbid = session.dbid_from_uid(&uid).await.ok().flatten()?;
-            let info = session.client_db_info(&dbid).await.ok()?;
-            let hash = info.get("client_base64HashClientUID")?.to_string();
-            Some(univox_ts3::avatar_path(&hash))
-        })()
-        .await;
-        let Some(path) = path else {
-            push_perm_op(&token, false, Some("cannot resolve avatar path".into()));
-            return;
-        };
-        push_diag(&format!("avatar delete {}: {}", token, path));
-        // 1. Announce "no avatar" (tracked so Dart sees the server answer).
-        let result = session
-            .exec(Ts3Command::new("clientupdate").param("client_flag_avatar", ""))
-            .await;
-        push_perm_op(&token, result.is_ok(), result.as_ref().err().map(error_text));
-        // 2. Best-effort removal — not tracked.
-        let _ = session
-            .delete_file(&ChannelId::from_u64(0), &path, None)
-            .await;
-    });
-    1
+    }
+    let token = unsafe { cstr_to_string(token) };
+    let file_path = unsafe { cstr_to_string(file_path) };
+    if token.is_empty() || file_path.is_empty() {
+        return 0;
+    }
+    let title = unsafe { cstr_to_string(title) };
+    let password = ft_password(password);
+    try_send_cmd(Command::RtmpPublishFile {
+        cid: cid as u64,
+        title,
+        password,
+        file_path,
+        loop_video: loop_video != 0,
+        token,
+    }) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_play_init(
+    cid: u32,
+    password: *const c_char,
+    token: *const c_char,
+) -> u8 {
+    if !ft_ready() || token.is_null() {
+        return 0;
+    }
+    let token = unsafe { cstr_to_string(token) };
+    if token.is_empty() {
+        return 0;
+    }
+    let password = ft_password(password);
+    try_send_cmd(Command::RtmpPlayInit {
+        cid: cid as u64,
+        password,
+        token,
+    }) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_stop(
+    cid: u32,
+    reason: *const c_char,
+    token: *const c_char,
+) -> u8 {
+    if !ft_ready() || token.is_null() {
+        return 0;
+    }
+    let token = unsafe { cstr_to_string(token) };
+    if token.is_empty() {
+        return 0;
+    }
+    let reason = unsafe { cstr_to_string(reason) };
+    try_send_cmd(Command::RtmpStop {
+        cid: cid as u64,
+        reason,
+        token,
+    }) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_get_push_status() -> *mut c_char {
+    let status = crate::rtmp_push::current_status();
+    to_c_str(serde_json::to_string(&status).unwrap_or_else(|_| "{}".into()))
 }
 
 /// Requests cancellation of an active transfer (cooperative flag).
@@ -6562,5 +6331,17 @@ mod tests {
         assert_eq!(leave_kind(&MemberLeftReason::Unsubscribed), None);
         assert_eq!(leave_kind(&MemberLeftReason::ServerStop), None);
         assert_eq!(leave_kind(&MemberLeftReason::Other("reasonid=9".into())), None);
+    }
+
+    #[test]
+    fn parse_probe_tcp_addr_handles_hosts_ports_ipv6_and_uris() {
+        assert_eq!(parse_probe_tcp_addr("example.com"), Some("example.com:9987".into()));
+        assert_eq!(parse_probe_tcp_addr("127.0.0.1:9990"), Some("127.0.0.1:9990".into()));
+        assert_eq!(parse_probe_tcp_addr("[::1]"), Some("[::1]:9987".into()));
+        assert_eq!(parse_probe_tcp_addr("[::1]:9988"), Some("[::1]:9988".into()));
+        assert_eq!(parse_probe_tcp_addr("::1"), Some("[::1]:9987".into()));
+        assert_eq!(parse_probe_tcp_addr("ts3server://foo?port=9987"), None);
+        assert_eq!(parse_probe_tcp_addr("https://ts.invite/abc"), None);
+        assert_eq!(parse_probe_tcp_addr("   "), None);
     }
 }

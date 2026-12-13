@@ -2,6 +2,8 @@ mod agc;
 mod api;
 mod mic_pipeline;
 mod recording;
+mod rtmp_push;
+mod ts3_backend;
 mod vad;
 
 use crossbeam::queue::SegQueue;
@@ -149,6 +151,32 @@ pub enum Command {
     /// protocol transfer id happens here once the request was sent out.
     FtDownload { cid: u64, path: String, password: Option<String>, task_id: u32 },
     FtUpload { cid: u64, path: String, password: Option<String>, task_id: u32 },
+    // RTMP 1.0 channel streaming commands
+    RtmpRefreshStreams,
+    RtmpPublishInit {
+        cid: u64,
+        title: String,
+        password: Option<String>,
+        token: String,
+    },
+    RtmpPublishFile {
+        cid: u64,
+        title: String,
+        password: Option<String>,
+        file_path: String,
+        loop_video: bool,
+        token: String,
+    },
+    RtmpPlayInit {
+        cid: u64,
+        password: Option<String>,
+        token: String,
+    },
+    RtmpStop {
+        cid: u64,
+        reason: String,
+        token: String,
+    },
 }
 
 // ─── File transfers (channel file management) ────────────────────────
@@ -220,7 +248,11 @@ pub static SWIPE_DISCONNECT: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(fal
 /// stream error, or explicit restart request from the Android side). The
 /// maintenance task performs the rebuild on its 500ms tick.
 pub static OUTPUT_RESTART_REQUESTED: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(false));
-pub static CONNECTION_STASH: Lazy<Mutex<Option<std::sync::Arc<univox_ts3::Ts3Session>>>> =
+pub enum ActiveSession {
+    Ts3(std::sync::Arc<univox_ts3::Ts3Session>),
+    Univox(std::sync::Arc<univox_client::UnivoxSession>),
+}
+pub static CONNECTION_STASH: Lazy<Mutex<Option<ActiveSession>>> =
     Lazy::new(|| Mutex::new(None));
 pub static IDENTITY_STASH: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
 
@@ -241,6 +273,7 @@ pub enum TsEvent {
         welcome_message: String,
         hostmessage: String,
         hostmessage_mode: u8,
+        protocol: String,
     },
     #[serde(rename = "disconnected")]
     Disconnected { reason: String },
@@ -326,6 +359,111 @@ pub enum TsEvent {
     /// Continuous recording started/stopped (also fired on the 4h cap).
     #[serde(rename = "recording_state")]
     RecordingState { recording: bool },
+    // RTMP 1.0 channel streaming events
+    #[serde(rename = "rtmp_streams_updated")]
+    RtmpStreamsUpdated {},
+    #[serde(rename = "rtmp_stream_started")]
+    RtmpStreamStarted { stream: TsRtmpStream },
+    #[serde(rename = "rtmp_stream_stopped")]
+    RtmpStreamStopped {
+        channel_id: u32,
+        stream_id: String,
+        publisher_id: u32,
+        reason: String,
+        forced_by: Option<u32>,
+    },
+    #[serde(rename = "rtmp_ticket")]
+    RtmpTicket {
+        token: String,
+        ok: bool,
+        ticket: Option<TsRtmpTicket>,
+        error: Option<String>,
+        error_code: Option<i32>,
+    },
+    #[serde(rename = "rtmp_op")]
+    RtmpOp {
+        token: String,
+        ok: bool,
+        error: Option<String>,
+    },
+    #[serde(rename = "rtmp_push_state")]
+    RtmpPushState { status: TsRtmpPushStatus },
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TsRtmpStream {
+    pub stream_id: String,
+    pub channel_id: u32,
+    pub publisher_id: u32,
+    pub publisher_uid: String,
+    pub publisher_nickname: String,
+    pub title: String,
+    pub has_password: bool,
+    pub viewer_count: u64,
+    pub started_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TsRtmpTicket {
+    pub stream_id: String,
+    pub channel_id: u32,
+    pub app: String,
+    pub stream_key: String,
+    pub rtmp_host: String,
+    pub rtmp_port: u16,
+    pub rtmp_url: String,
+    pub has_password: bool,
+    pub publisher_id: Option<u32>,
+    pub publisher_nickname: Option<String>,
+    pub title: Option<String>,
+    pub expires_in_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TsRtmpPushStatus {
+    pub active: bool,
+    pub channel_id: u32,
+    pub stream_id: String,
+    pub title: String,
+    pub file_path: String,
+    pub file_name: String,
+    pub rtmp_url: String,
+    pub app: String,
+    pub stream_key: String,
+    pub has_password: bool,
+    pub mode: String,
+    pub backend: String,
+    pub elapsed_ms: u64,
+    pub duration_ms: u64,
+    pub loop_video: bool,
+    pub state: String,
+    pub error: Option<String>,
+    pub expires_at_ms: u64,
+}
+
+impl Default for TsRtmpPushStatus {
+    fn default() -> Self {
+        Self {
+            active: false,
+            channel_id: 0,
+            stream_id: String::new(),
+            title: String::new(),
+            file_path: String::new(),
+            file_name: String::new(),
+            rtmp_url: String::new(),
+            app: String::new(),
+            stream_key: String::new(),
+            has_password: false,
+            mode: String::new(),
+            backend: String::new(),
+            elapsed_ms: 0,
+            duration_ms: 0,
+            loop_video: false,
+            state: "idle".to_string(),
+            error: None,
+            expires_at_ms: 0,
+        }
+    }
 }
 
 /// One WAV file produced by the recorder (see recording.rs).
@@ -831,6 +969,7 @@ pub struct TsConnection {
     /// +y = forward), keyed by the client's user UID. Source of truth —
     /// NOT cleared on disconnect. Same lifetime rules as client_volumes.
     pub client_positions: HashMap<String, (f32, f32)>,
+    pub rtmp_streams: Vec<TsRtmpStream>,
 }
 
 impl TsConnection {
@@ -856,6 +995,7 @@ impl TsConnection {
             disconnect_requested: false,
             client_volumes: HashMap::new(),
             client_positions: HashMap::new(),
+            rtmp_streams: Vec::new(),
         }
     }
 }
@@ -1750,6 +1890,7 @@ mod tests {
             welcome_message: "Welcome!".into(),
             hostmessage: "".into(),
             hostmessage_mode: 1,
+            protocol: "ts3".into(),
         };
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json["type"], "connected");
@@ -1759,6 +1900,7 @@ mod tests {
         assert_eq!(json["welcome_message"], "Welcome!");
         assert_eq!(json["hostmessage"], "");
         assert_eq!(json["hostmessage_mode"], 1);
+        assert_eq!(json["protocol"], "ts3");
 
         // Chat-log notices carry the classification codes the Dart side
         // turns into localized lines.

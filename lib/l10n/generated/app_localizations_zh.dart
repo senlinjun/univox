@@ -1192,4 +1192,165 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get recordingBacktrackHint =>
       '连接期间持续缓冲会话语音：可随时保存最近一段回溯，也可以让录音以这段回溯开头。每位用户保存为独立音轨。';
+
+  @override
+  String get rtmpLiveBadge => '直播中';
+
+  @override
+  String get rtmpWatchStream => '观看直播';
+
+  @override
+  String get rtmpStartStream => '开始视频推流';
+
+  @override
+  String get rtmpStopStream => '停止直播';
+
+  @override
+  String get rtmpPublishTitle => '开始视频推流';
+
+  @override
+  String get rtmpTabVideoFile => '本地视频';
+
+  @override
+  String get rtmpTabExternal => 'OBS / 外部推流';
+
+  @override
+  String get rtmpPickVideoFile => '选择视频文件';
+
+  @override
+  String get rtmpNoFileSelected => '未选择视频文件';
+
+  @override
+  String get rtmpStreamTitle => '直播标题（可选）';
+
+  @override
+  String get rtmpStreamPassword => '观看密码（可选）';
+
+  @override
+  String get rtmpLoopVideo => '循环播放视频';
+
+  @override
+  String get rtmpStartPush => '开始推流';
+
+  @override
+  String get rtmpGenerateKey => '生成推流密钥';
+
+  @override
+  String get rtmpServerUrl => '推流服务器';
+
+  @override
+  String get rtmpStreamKey => '串流密钥';
+
+  @override
+  String get rtmpFullUrl => 'RTMP 地址';
+
+  @override
+  String get rtmpCopyUrl => '复制 RTMP 地址';
+
+  @override
+  String get rtmpCopied => '已复制到剪贴板';
+
+  @override
+  String get rtmpOpenExternal => '用外部播放器打开';
+
+  @override
+  String get rtmpOpenExternalFailed => '未找到外部 RTMP 播放器，已复制地址';
+
+  @override
+  String get rtmpExternalReadyHint => '将推流服务器和串流密钥粘贴到 OBS 或 FFmpeg 即可开始推流。';
+
+  @override
+  String get rtmpConnecting => '正在连接直播流…';
+
+  @override
+  String get rtmpRetry => '重试';
+
+  @override
+  String get rtmpPasswordPromptTitle => '直播密码';
+
+  @override
+  String get rtmpPasswordPromptHint => '输入密码以观看该直播';
+
+  @override
+  String rtmpJoinChannelFirst(String channel) {
+    return '需要先加入频道“$channel”才能观看或推流，是否立即加入？';
+  }
+
+  @override
+  String get rtmpJoinAndContinue => '加入频道';
+
+  @override
+  String rtmpStreamingFile(String file) {
+    return '正在推流 $file';
+  }
+
+  @override
+  String get rtmpExternalPublishing => '等待 OBS / 外部推流连接';
+
+  @override
+  String rtmpChannelLiveBy(String nickname) {
+    return '$nickname 正在直播';
+  }
+
+  @override
+  String get rtmpStreamEnded => '直播已结束';
+
+  @override
+  String rtmpStreamEndedWithReason(String reason) {
+    return '直播已结束：$reason';
+  }
+
+  @override
+  String get rtmpLeftChannelNotice => '已离开直播频道，播放已停止';
+
+  @override
+  String rtmpSystemStarted(String nickname, String title) {
+    return '$nickname 开启了直播$title';
+  }
+
+  @override
+  String rtmpSystemStopped(String reason) {
+    return '直播已停止$reason';
+  }
+
+  @override
+  String get rtmpErrAlreadyActive => '该频道已有正在进行的直播';
+
+  @override
+  String get rtmpErrNotFound => '该频道当前没有直播';
+
+  @override
+  String get rtmpErrInvalidPassword => '直播密码错误';
+
+  @override
+  String get rtmpErrDisabled => '服务器未开启 RTMP 直播功能';
+
+  @override
+  String get rtmpErrNotInChannel => '你必须在该频道内才能访问其直播';
+
+  @override
+  String get rtmpSyncLive => '同步直播';
+
+  @override
+  String rtmpExpiresIn(String time) {
+    return '有效期剩余 $time';
+  }
+
+  @override
+  String get rtmpKeyExpired => '推流密钥已过期，请重新生成';
+
+  @override
+  String get rtmpRegenerateKey => '重新生成';
+
+  @override
+  String get serverProtocol => '服务器协议';
+
+  @override
+  String get protocolAuto => '自动';
+
+  @override
+  String get protocolTs3 => 'TeamSpeak 3';
+
+  @override
+  String get protocolUnivox => 'Univox';
 }

@@ -67,6 +67,7 @@ void main() {
         serverQueryPort: 10011,
         serverQuerySshPort: 10022,
         fileTransferPort: 30033,
+        protocol: ServerProtocol.univox,
       );
       final back = Server.fromJson(s.toJson());
       expect(back.id, s.id);
@@ -80,7 +81,40 @@ void main() {
       expect(back.serverQueryPort, s.serverQueryPort);
       expect(back.serverQuerySshPort, s.serverQuerySshPort);
       expect(back.fileTransferPort, s.fileTransferPort);
+      expect(back.protocol, ServerProtocol.univox);
       expect(back.toJson(), s.toJson());
+    });
+
+    test('defaults missing or unknown protocol to TeamSpeak 3', () {
+      final legacy = Server.fromJson({
+        'id': 'u1',
+        'name': 'Legacy',
+        'address': 'ts.example.com',
+        'nickname': 'me',
+      });
+      expect(legacy.protocol, ServerProtocol.ts3);
+
+      final unknown = Server.fromJson({
+        'id': 'u2',
+        'name': 'Future',
+        'address': 'ts.example.com',
+        'nickname': 'me',
+        'protocol': 'future_proto',
+      });
+      expect(unknown.protocol, ServerProtocol.ts3);
+
+      for (final p in ServerProtocol.values) {
+        final back = Server.fromJson(
+          Server(
+            id: 'x',
+            name: 'n',
+            address: 'a',
+            nickname: 'u',
+            protocol: p,
+          ).toJson(),
+        );
+        expect(back.protocol, p);
+      }
     });
 
     test('tolerates records saved before token and ports existed', () {

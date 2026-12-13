@@ -7,46 +7,57 @@ TsChannel ch(int id, {int parentId = 0, int order = 0}) =>
 
 void main() {
   group('TsChannel.resolveOrder', () {
-    test('keeps a well-formed chain', () {
-      final siblings = [ch(1, order: 0), ch(2, order: 1), ch(3, order: 2)];
-      expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [1, 2, 3]);
+    test('orders TS3 siblings along predecessor-id linked list', () {
+      // Chain: 5 (order 0) -> 2 (after 5) -> 9 (after 2) -> 1 (after 9)
+      final siblings = [
+        ch(9, order: 2),
+        ch(1, order: 9),
+        ch(5, order: 0),
+        ch(2, order: 5),
+      ];
+      expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [5, 2, 9, 1]);
     });
 
-    test(
-      'orders by the chain, not by id (deleted and re-created channels)',
-      () {
-        // Channel 1 was deleted and re-created as 5: the sibling chain is
-        // 0 → 5 → 2 → 9 while the ids are no longer creation-ordered. A
-        // numeric id sort would give [2, 5, 9] — the wrong order.
-        final siblings = [ch(2, order: 5), ch(9, order: 2), ch(5, order: 0)];
-        expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [5, 2, 9]);
-      },
-    );
-
-    test('input order does not matter', () {
-      final siblings = [ch(9, order: 2), ch(5, order: 0), ch(2, order: 5)];
-      expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [5, 2, 9]);
+    test('orders dangling heads and places cycle tails after chains', () {
+      // Heads (!ids.contains(order)): 5 (order 0), then dangling 8 (order 99).
+      // Cycle tail sorted by (order, id): 3 (order 2), then 2 (order 3).
+      final siblings = [
+        ch(8, order: 99),
+        ch(3, order: 2),
+        ch(2, order: 3),
+        ch(5, order: 0),
+      ];
+      expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [5, 8, 3, 2]);
     });
 
-    test('falls back to (order, id) sorting for unresolvable siblings', () {
-      // c1 and c2 point at each other (cycle), so nothing places them; c3
-      // is the only head. The unplaced pair is appended ordered by raw
-      // order value.
-      final siblings = [ch(1, order: 2), ch(2, order: 1), ch(3, order: 0)];
-      expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [3, 2, 1]);
+    test('orders Univox siblings numerically by (order, id)', () {
+      final siblings = [
+        ch(9, order: 2),
+        ch(5, order: 0),
+        ch(2, order: 1),
+        ch(1, order: 2),
+      ];
+      expect(
+        TsChannel.resolveOrder(siblings, linkedList: false).map((c) => c.id),
+        [5, 2, 1, 9],
+      );
     });
 
-    test('a dangling order value starts a second head', () {
-      // c2's order (7) points outside the sibling set, so it is a second
-      // chain head. Heads are walked breadth-first through one queue: c2
-      // was enqueued before c3 was discovered from c1, so it lands first.
-      final siblings = [ch(2, order: 7), ch(1, order: 0), ch(3, order: 1)];
-      expect(TsChannel.resolveOrder(siblings).map((c) => c.id), [1, 2, 3]);
+    test('ties on numeric order fall back to ascending channel id', () {
+      final siblings = [ch(10, order: 0), ch(3, order: 0), ch(7, order: 0)];
+      expect(
+        TsChannel.resolveOrder(siblings, linkedList: false).map((c) => c.id),
+        [3, 7, 10],
+      );
     });
 
     test('empty and single-element lists pass through', () {
       expect(TsChannel.resolveOrder(const []), isEmpty);
       expect(TsChannel.resolveOrder([ch(4)]).map((c) => c.id), [4]);
+      expect(
+        TsChannel.resolveOrder([ch(4)], linkedList: false).map((c) => c.id),
+        [4],
+      );
     });
   });
 
