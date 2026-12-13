@@ -1218,4 +1218,170 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get recordingBacktrackHint =>
       'Session audio is buffered while connected: save the last minutes at any time, and optionally start a recording with that prefix. Each user is kept as a separate track.';
+
+  @override
+  String get rtmpLiveBadge => 'LIVE';
+
+  @override
+  String get rtmpWatchStream => 'Watch live stream';
+
+  @override
+  String get rtmpStartStream => 'Start video stream';
+
+  @override
+  String get rtmpStopStream => 'Stop live stream';
+
+  @override
+  String get rtmpPublishTitle => 'Start Video Stream';
+
+  @override
+  String get rtmpTabVideoFile => 'Video file';
+
+  @override
+  String get rtmpTabExternal => 'OBS / External';
+
+  @override
+  String get rtmpPickVideoFile => 'Choose video file';
+
+  @override
+  String get rtmpNoFileSelected => 'No video file selected';
+
+  @override
+  String get rtmpStreamTitle => 'Stream title (optional)';
+
+  @override
+  String get rtmpStreamPassword => 'Stream password (optional)';
+
+  @override
+  String get rtmpLoopVideo => 'Loop video';
+
+  @override
+  String get rtmpStartPush => 'Start streaming';
+
+  @override
+  String get rtmpGenerateKey => 'Generate stream key';
+
+  @override
+  String get rtmpServerUrl => 'Server URL';
+
+  @override
+  String get rtmpStreamKey => 'Stream key';
+
+  @override
+  String get rtmpFullUrl => 'RTMP URL';
+
+  @override
+  String get rtmpCopyUrl => 'Copy RTMP URL';
+
+  @override
+  String get rtmpCopied => 'Copied to clipboard';
+
+  @override
+  String get rtmpOpenExternal => 'Open in external player';
+
+  @override
+  String get rtmpOpenExternalFailed =>
+      'No external RTMP player found; URL copied';
+
+  @override
+  String get rtmpExternalReadyHint =>
+      'Paste Server URL and Stream Key into OBS or FFmpeg to start publishing.';
+
+  @override
+  String get rtmpConnecting => 'Connecting to stream…';
+
+  @override
+  String get rtmpRetry => 'Retry';
+
+  @override
+  String get rtmpPasswordPromptTitle => 'Stream password';
+
+  @override
+  String get rtmpPasswordPromptHint => 'Enter password to watch this stream';
+
+  @override
+  String rtmpJoinChannelFirst(String channel) {
+    return 'Join \"$channel\" first to watch or publish its live stream?';
+  }
+
+  @override
+  String get rtmpJoinAndContinue => 'Join channel';
+
+  @override
+  String rtmpStreamingFile(String file) {
+    return 'Streaming $file';
+  }
+
+  @override
+  String get rtmpExternalPublishing => 'Waiting for OBS / external stream';
+
+  @override
+  String rtmpChannelLiveBy(String nickname) {
+    return 'Live by $nickname';
+  }
+
+  @override
+  String get rtmpStreamEnded => 'Live stream ended';
+
+  @override
+  String rtmpStreamEndedWithReason(String reason) {
+    return 'Live stream ended: $reason';
+  }
+
+  @override
+  String get rtmpLeftChannelNotice =>
+      'Left the live channel — playback stopped';
+
+  @override
+  String rtmpSystemStarted(String nickname, String title) {
+    return '$nickname started a live stream$title';
+  }
+
+  @override
+  String rtmpSystemStopped(String reason) {
+    return 'Live stream stopped$reason';
+  }
+
+  @override
+  String get rtmpErrAlreadyActive =>
+      'This channel already has an active stream';
+
+  @override
+  String get rtmpErrNotFound => 'No active stream in this channel';
+
+  @override
+  String get rtmpErrInvalidPassword => 'Incorrect stream password';
+
+  @override
+  String get rtmpErrDisabled => 'RTMP streaming is disabled on this server';
+
+  @override
+  String get rtmpErrNotInChannel =>
+      'You must be in this channel to access its stream';
+
+  @override
+  String get rtmpSyncLive => 'Sync to live';
+
+  @override
+  String rtmpExpiresIn(String time) {
+    return 'Expires in $time';
+  }
+
+  @override
+  String get rtmpKeyExpired => 'Stream key expired — generate a new one';
+
+  @override
+  String get rtmpRegenerateKey => 'Regenerate key';
+
+  @override
+  String get serverProtocol => 'Server protocol';
+
+  @override
+  String get protocolAuto => 'Auto';
+
+  @override
+  String get protocolTs3 => 'TeamSpeak 3';
+
+  @override
+  String get protocolUnivox => 'Univox';
 }

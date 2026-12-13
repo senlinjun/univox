@@ -25,23 +25,24 @@ DynamicLibrary _loadLib() {
 
 // ─── C function typedefs ────────────────────────────────────────────
 
-// ts_connect(address, nickname, channel, password, token) -> *char (JSON)
-// token: privilege key for the first login, null/empty for none.
-typedef _ConnectNative =
+// ts_connect_with_protocol(address, nickname, channel, password, token, protocol) -> *char (JSON)
+typedef _ConnectWithProtocolNative =
     Pointer<Utf8> Function(
       Pointer<Utf8> address,
       Pointer<Utf8> nickname,
       Pointer<Utf8> channel,
       Pointer<Utf8> password,
       Pointer<Utf8> token,
+      Pointer<Utf8> protocol,
     );
-typedef _ConnectDart =
+typedef _ConnectWithProtocolDart =
     Pointer<Utf8> Function(
       Pointer<Utf8> address,
       Pointer<Utf8> nickname,
       Pointer<Utf8> channel,
       Pointer<Utf8> password,
       Pointer<Utf8> token,
+      Pointer<Utf8> protocol,
     );
 
 // ts_disconnect() -> *char (JSON)
@@ -348,11 +349,59 @@ typedef _ServerPermRevokeDart = int Function(int, Pointer<Utf8>, Pointer<Utf8>);
 typedef _GetOwnPermsNative = Pointer<Utf8> Function();
 typedef _GetOwnPermsDart = Pointer<Utf8> Function();
 
+// ts_rtmp_get_streams() -> *char (JSON array of TsRtmpStream)
+typedef _RtmpGetStreamsNative = Pointer<Utf8> Function();
+typedef _RtmpGetStreamsDart = Pointer<Utf8> Function();
+
+// ts_rtmp_refresh_streams() -> u8
+typedef _RtmpRefreshStreamsNative = Uint8 Function();
+typedef _RtmpRefreshStreamsDart = int Function();
+
+// ts_rtmp_publish_init(cid: u32, title, password, token) -> u8
+typedef _RtmpPublishInitNative =
+    Uint8 Function(Uint32, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _RtmpPublishInitDart =
+    int Function(int, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+
+// ts_rtmp_publish_file(cid: u32, title, password, file_path, loop_video: u8, token) -> u8
+typedef _RtmpPublishFileNative =
+    Uint8 Function(
+      Uint32,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Uint8,
+      Pointer<Utf8>,
+    );
+typedef _RtmpPublishFileDart =
+    int Function(
+      int,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      int,
+      Pointer<Utf8>,
+    );
+
+// ts_rtmp_play_init(cid: u32, password, token) -> u8
+typedef _RtmpPlayInitNative =
+    Uint8 Function(Uint32, Pointer<Utf8>, Pointer<Utf8>);
+typedef _RtmpPlayInitDart = int Function(int, Pointer<Utf8>, Pointer<Utf8>);
+
+// ts_rtmp_stop(cid: u32, reason, token) -> u8
+typedef _RtmpStopNative = Uint8 Function(Uint32, Pointer<Utf8>, Pointer<Utf8>);
+typedef _RtmpStopDart = int Function(int, Pointer<Utf8>, Pointer<Utf8>);
+
+// ts_rtmp_get_push_status() -> *char (JSON TsRtmpPushStatus)
+typedef _RtmpGetPushStatusNative = Pointer<Utf8> Function();
+typedef _RtmpGetPushStatusDart = Pointer<Utf8> Function();
+
 // ─── Bindings ───────────────────────────────────────────────────────
 
-final _connect = _lib.lookupFunction<_ConnectNative, _ConnectDart>(
-  'ts_connect',
-);
+final _connectWithProtocol = _lib
+    .lookupFunction<_ConnectWithProtocolNative, _ConnectWithProtocolDart>(
+      'ts_connect_with_protocol',
+    );
 final _disconnect = _lib.lookupFunction<_DisconnectNative, _DisconnectDart>(
   'ts_disconnect',
 );
@@ -597,6 +646,33 @@ final _serverPermRevoke = _lib
     .lookupFunction<_ServerPermRevokeNative, _ServerPermRevokeDart>(
       'ts_server_perm_revoke',
     );
+final _rtmpGetStreams = _lib
+    .lookupFunction<_RtmpGetStreamsNative, _RtmpGetStreamsDart>(
+      'ts_rtmp_get_streams',
+    );
+final _rtmpRefreshStreams = _lib
+    .lookupFunction<_RtmpRefreshStreamsNative, _RtmpRefreshStreamsDart>(
+      'ts_rtmp_refresh_streams',
+    );
+final _rtmpPublishInit = _lib
+    .lookupFunction<_RtmpPublishInitNative, _RtmpPublishInitDart>(
+      'ts_rtmp_publish_init',
+    );
+final _rtmpPublishFile = _lib
+    .lookupFunction<_RtmpPublishFileNative, _RtmpPublishFileDart>(
+      'ts_rtmp_publish_file',
+    );
+final _rtmpPlayInit = _lib
+    .lookupFunction<_RtmpPlayInitNative, _RtmpPlayInitDart>(
+      'ts_rtmp_play_init',
+    );
+final _rtmpStop = _lib.lookupFunction<_RtmpStopNative, _RtmpStopDart>(
+  'ts_rtmp_stop',
+);
+final _rtmpGetPushStatus = _lib
+    .lookupFunction<_RtmpGetPushStatusNative, _RtmpGetPushStatusDart>(
+      'ts_rtmp_get_push_status',
+    );
 
 // ─── Helper ─────────────────────────────────────────────────────────
 
@@ -630,20 +706,37 @@ class TsNative {
     String? channel,
     String? password,
     String? token,
+    String protocol = 'ts3',
   }) {
     debugLog(
-      'connect($address, $nickname, ch=$channel, token=${token != null})',
+      'connect($address, $nickname, ch=$channel, token=${token != null}, proto=$protocol)',
     );
-    final result = _connect(
-      _strToPtr(address),
-      _strToPtr(nickname),
-      _strToPtr(channel),
-      _strToPtr(password),
-      _strToPtr(token),
-    );
-    final str = _ptrToString(result);
-    debugLog('connect -> $str');
-    return str;
+    final aPtr = _strToPtr(address);
+    final nPtr = _strToPtr(nickname);
+    final cPtr = _strToPtr(channel);
+    final pPtr = _strToPtr(password);
+    final tPtr = _strToPtr(token);
+    final protoPtr = _strToPtr(protocol);
+    try {
+      final result = _connectWithProtocol(
+        aPtr,
+        nPtr,
+        cPtr,
+        pPtr,
+        tPtr,
+        protoPtr,
+      );
+      final str = _ptrToString(result);
+      debugLog('connect -> $str');
+      return str;
+    } finally {
+      if (aPtr.address != 0) malloc.free(aPtr);
+      if (nPtr.address != 0) malloc.free(nPtr);
+      if (cPtr.address != 0) malloc.free(cPtr);
+      if (pPtr.address != 0) malloc.free(pPtr);
+      if (tPtr.address != 0) malloc.free(tPtr);
+      if (protoPtr.address != 0) malloc.free(protoPtr);
+    }
   }
 
   static String disconnect() {
@@ -1414,6 +1507,97 @@ class TsNative {
   /// Drops the pinned recording buffer (save dialog cancelled).
   static void discardRecording() {
     _discardRecording();
+  }
+
+  /// Cached active RTMP streams (JSON array).
+  static String rtmpGetStreams() {
+    return _ptrToString(_rtmpGetStreams());
+  }
+
+  /// Requests an updated active RTMP stream list from the server.
+  static bool rtmpRefreshStreams() {
+    return _rtmpRefreshStreams() != 0;
+  }
+
+  /// Requests an RTMP publish ticket for [channelId] (OBS / external tool).
+  /// Result arrives as a `rtmp_ticket` event carrying [token].
+  static bool rtmpPublishInit(
+    int channelId,
+    String title,
+    String password,
+    String token,
+  ) {
+    final tPtr = _strToPtr(title);
+    final pPtr = _strToPtr(password);
+    final tokPtr = _strToPtr(token);
+    try {
+      return _rtmpPublishInit(channelId, tPtr, pPtr, tokPtr) != 0;
+    } finally {
+      if (tPtr.address != 0) malloc.free(tPtr);
+      if (pPtr.address != 0) malloc.free(pPtr);
+      if (tokPtr.address != 0) malloc.free(tokPtr);
+    }
+  }
+
+  /// Starts native file/ffmpeg RTMP video push into [channelId].
+  /// Ticket arrives via `rtmp_ticket`; ongoing state via `rtmp_push_state`.
+  static bool rtmpPublishFile(
+    int channelId,
+    String title,
+    String password,
+    String filePath,
+    bool loopVideo,
+    String token,
+  ) {
+    final tPtr = _strToPtr(title);
+    final pPtr = _strToPtr(password);
+    final fPtr = _strToPtr(filePath);
+    final tokPtr = _strToPtr(token);
+    try {
+      return _rtmpPublishFile(
+            channelId,
+            tPtr,
+            pPtr,
+            fPtr,
+            loopVideo ? 1 : 0,
+            tokPtr,
+          ) !=
+          0;
+    } finally {
+      if (tPtr.address != 0) malloc.free(tPtr);
+      if (pPtr.address != 0) malloc.free(pPtr);
+      if (fPtr.address != 0) malloc.free(fPtr);
+      if (tokPtr.address != 0) malloc.free(tokPtr);
+    }
+  }
+
+  /// Requests an RTMP playback ticket for [channelId].
+  static bool rtmpPlayInit(int channelId, String password, String token) {
+    final pPtr = _strToPtr(password);
+    final tokPtr = _strToPtr(token);
+    try {
+      return _rtmpPlayInit(channelId, pPtr, tokPtr) != 0;
+    } finally {
+      if (pPtr.address != 0) malloc.free(pPtr);
+      if (tokPtr.address != 0) malloc.free(tokPtr);
+    }
+  }
+
+  /// Stops the active RTMP stream in [channelId] (and any local push task).
+  static bool rtmpStop(int channelId, String reason, String token) {
+    final rPtr = _strToPtr(reason);
+    final tokPtr = _strToPtr(token);
+    try {
+      return _rtmpStop(channelId, rPtr, tokPtr) != 0;
+    } finally {
+      if (rPtr.address != 0) malloc.free(rPtr);
+      if (tokPtr.address != 0) malloc.free(tokPtr);
+    }
+  }
+
+  /// Snapshot of local RTMP video push status (JSON).
+  static String rtmpGetPushStatus() {
+    return _ptrToString(_rtmpGetPushStatus());
   }
 }
 

@@ -5,6 +5,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../models/channel.dart';
 import '../models/client.dart';
 import '../models/group.dart';
+import '../models/rtmp_stream.dart';
 import '../theme/graphite_query_tokens.dart';
 import '../theme/graphite_query_widgets.dart';
 import 'client_row.dart';
@@ -75,6 +76,17 @@ class ChannelTree extends StatefulWidget {
   /// dragging entirely.
   final void Function(int clientId, int channelId)? onClientDrop;
 
+  /// Active RTMP live streams keyed by channel ID.
+  final Map<int, RtmpStreamInfo> rtmpStreams;
+
+  /// Invoked when the user taps a channel's LIVE pill.
+  final void Function(TsChannel channel, RtmpStreamInfo stream)?
+  onChannelStreamTap;
+
+  /// True for TeamSpeak 3 (predecessor-id linked list `order`), false for
+  /// Univox (numeric `(order, id)` sorting).
+  final bool useLinkedListOrder;
+
   const ChannelTree({
     super.key,
     required this.channels,
@@ -91,6 +103,9 @@ class ChannelTree extends StatefulWidget {
     this.onChannelDrop,
     this.ownClientId,
     this.onClientDrop,
+    this.rtmpStreams = const {},
+    this.onChannelStreamTap,
+    this.useLinkedListOrder = true,
   });
 
   @override
@@ -136,6 +151,7 @@ class _ChannelTreeState extends State<ChannelTree> {
   List<TsChannel> get _roots => TsChannel.resolveOrder(
     widget.channels.where((c) => c.parentId == 0).toList()
       ..sort((a, b) => a.id.compareTo(b.id)),
+    linkedList: widget.useLinkedListOrder,
   );
 
   /// Clients grouped by their channel id, in roster order.
@@ -433,6 +449,7 @@ class _ChannelTreeState extends State<ChannelTree> {
   List<TsChannel> _orderedChildren(int parentId) => TsChannel.resolveOrder(
     widget.channels.where((c) => c.parentId == parentId).toList()
       ..sort((a, b) => a.id.compareTo(b.id)),
+    linkedList: widget.useLinkedListOrder,
   );
 
   int _lastChildId(int parentId) {
@@ -798,6 +815,38 @@ class _ChannelTreeState extends State<ChannelTree> {
                                 Icons.mic_off_outlined,
                                 size: 12,
                                 color: GraphiteColors.secondary,
+                              ),
+                            ),
+                          ],
+                          // Active RTMP stream LIVE pill — tappable to watch.
+                          if (widget.rtmpStreams[channel.id]
+                              case final rtmpStream?) ...[
+                            const SizedBox(width: 6),
+                            GestureDetector(
+                              onTap: () => widget.onChannelStreamTap?.call(
+                                channel,
+                                rtmpStream,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  GraphiteChip.status(
+                                    label: al.rtmpLiveBadge,
+                                    dotTeal: true,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                  ),
+                                  if (rtmpStream.hasPassword) ...[
+                                    const SizedBox(width: 4),
+                                    const Icon(
+                                      Icons.lock_outline,
+                                      size: 11,
+                                      color: GraphiteColors.secondary,
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ],

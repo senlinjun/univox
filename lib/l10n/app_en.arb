@@ -586,5 +586,90 @@
       "n": { "type": "int" }
     }
   },
-  "recordingBacktrackHint": "Session audio is buffered while connected: save the last minutes at any time, and optionally start a recording with that prefix. Each user is kept as a separate track."
+  "recordingBacktrackHint": "Session audio is buffered while connected: save the last minutes at any time, and optionally start a recording with that prefix. Each user is kept as a separate track.",
+  "rtmpLiveBadge": "LIVE",
+  "rtmpWatchStream": "Watch live stream",
+  "rtmpStartStream": "Start video stream",
+  "rtmpStopStream": "Stop live stream",
+  "rtmpPublishTitle": "Start Video Stream",
+  "rtmpTabVideoFile": "Video file",
+  "rtmpTabExternal": "OBS / External",
+  "rtmpPickVideoFile": "Choose video file",
+  "rtmpNoFileSelected": "No video file selected",
+  "rtmpStreamTitle": "Stream title (optional)",
+  "rtmpStreamPassword": "Stream password (optional)",
+  "rtmpLoopVideo": "Loop video",
+  "rtmpStartPush": "Start streaming",
+  "rtmpGenerateKey": "Generate stream key",
+  "rtmpServerUrl": "Server URL",
+  "rtmpStreamKey": "Stream key",
+  "rtmpFullUrl": "RTMP URL",
+  "rtmpCopyUrl": "Copy RTMP URL",
+  "rtmpCopied": "Copied to clipboard",
+  "rtmpOpenExternal": "Open in external player",
+  "rtmpOpenExternalFailed": "No external RTMP player found; URL copied",
+  "rtmpExternalReadyHint": "Paste Server URL and Stream Key into OBS or FFmpeg to start publishing.",
+  "rtmpConnecting": "Connecting to stream…",
+  "rtmpRetry": "Retry",
+  "rtmpPasswordPromptTitle": "Stream password",
+  "rtmpPasswordPromptHint": "Enter password to watch this stream",
+  "rtmpJoinChannelFirst": "Join \"{channel}\" first to watch or publish its live stream?",
+  "@rtmpJoinChannelFirst": {
+    "placeholders": {
+      "channel": { "type": "String" }
+    }
+  },
+  "rtmpJoinAndContinue": "Join channel",
+  "rtmpStreamingFile": "Streaming {file}",
+  "@rtmpStreamingFile": {
+    "placeholders": {
+      "file": { "type": "String" }
+    }
+  },
+  "rtmpExternalPublishing": "Waiting for OBS / external stream",
+  "rtmpChannelLiveBy": "Live by {nickname}",
+  "@rtmpChannelLiveBy": {
+    "placeholders": {
+      "nickname": { "type": "String" }
+    }
+  },
+  "rtmpStreamEnded": "Live stream ended",
+  "rtmpStreamEndedWithReason": "Live stream ended: {reason}",
+  "@rtmpStreamEndedWithReason": {
+    "placeholders": {
+      "reason": { "type": "String" }
+    }
+  },
+  "rtmpLeftChannelNotice": "Left the live channel — playback stopped",
+  "rtmpSystemStarted": "{nickname} started a live stream{title}",
+  "@rtmpSystemStarted": {
+    "placeholders": {
+      "nickname": { "type": "String" },
+      "title": { "type": "String" }
+    }
+  },
+  "rtmpSystemStopped": "Live stream stopped{reason}",
+  "@rtmpSystemStopped": {
+    "placeholders": {
+      "reason": { "type": "String" }
+    }
+  },
+  "rtmpErrAlreadyActive": "This channel already has an active stream",
+  "rtmpErrNotFound": "No active stream in this channel",
+  "rtmpErrInvalidPassword": "Incorrect stream password",
+  "rtmpErrDisabled": "RTMP streaming is disabled on this server",
+  "rtmpErrNotInChannel": "You must be in this channel to access its stream",
+  "rtmpSyncLive": "Sync to live",
+  "rtmpExpiresIn": "Expires in {time}",
+  "@rtmpExpiresIn": {
+    "placeholders": {
+      "time": { "type": "String" }
+    }
+  },
+  "rtmpKeyExpired": "Stream key expired — generate a new one",
+  "rtmpRegenerateKey": "Regenerate key",
+  "serverProtocol": "Server protocol",
+  "protocolAuto": "Auto",
+  "protocolTs3": "TeamSpeak 3",
+  "protocolUnivox": "Univox"
 }

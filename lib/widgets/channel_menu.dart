@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 
 import '../l10n/generated/app_localizations.dart';
 import '../models/channel.dart';
+import '../models/rtmp_stream.dart';
 import '../theme/graphite_query_tokens.dart';
 import '../theme/graphite_query_widgets.dart';
 
 /// Result values the sheet pops with so the caller can react after close.
 const channelMenuJoin = 'join';
 const channelMenuFileManager = 'file_manager';
+const channelMenuWatchStream = 'watch_stream';
+const channelMenuStartStream = 'start_stream';
+const channelMenuStopStream = 'stop_stream';
 const channelMenuCreateSub = 'create_sub';
 const channelMenuEdit = 'edit';
 const channelMenuMoveUp = 'move_up';
@@ -27,6 +31,9 @@ Future<String?> showChannelMenu(
   bool canCreateChannel = false,
   bool canMoveUp = false,
   bool canMoveDown = false,
+  RtmpStreamInfo? activeStream,
+  bool canStopStream = false,
+  bool showRtmpActions = false,
 }) async {
   final al = AppLocalizations.of(context);
   return showModalBottomSheet<String>(
@@ -75,6 +82,27 @@ Future<String?> showChannelMenu(
                   Icons.folder_open_outlined,
                   al.menuFileManager,
                   channelMenuFileManager,
+                ),
+              if (showRtmpActions && activeStream != null)
+                _menuRow(
+                  ctx,
+                  Icons.play_circle_outline,
+                  al.rtmpWatchStream,
+                  channelMenuWatchStream,
+                )
+              else if (showRtmpActions)
+                _menuRow(
+                  ctx,
+                  Icons.sensors_rounded,
+                  al.rtmpStartStream,
+                  channelMenuStartStream,
+                ),
+              if (showRtmpActions && activeStream != null && canStopStream)
+                _menuRow(
+                  ctx,
+                  Icons.stop_circle_outlined,
+                  al.rtmpStopStream,
+                  channelMenuStopStream,
                 ),
               if (canCreateChannel)
                 _menuRow(

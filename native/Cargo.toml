@@ -12,10 +12,17 @@ crate-type = ["cdylib"]
 # = false` keeps out univox's `voice` feature (its audiopus codec) — Nek0
 # runs its own Opus via opus-rs, and two static libopus builds cannot link
 # into one cdylib (and audiopus_sys wants cmake on Android).
-univox-core = { git = "https://github.com/senlinjun/univox.git", rev = "3755ba03b1923530ec83301b8aac3b0154461f87" }
-univox-ts3 = { git = "https://github.com/senlinjun/univox.git", rev = "3755ba03b1923530ec83301b8aac3b0154461f87", default-features = false }
-univox-ts3-proto = { git = "https://github.com/senlinjun/univox.git", rev = "3755ba03b1923530ec83301b8aac3b0154461f87" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+univox-core = { path = "../../univox/crates/univox-core" }
+univox-proto = { path = "../../univox/crates/univox-proto" }
+univox-client = { path = "../../univox/crates/univox-client", default-features = false }
+univox-rtmp = { path = "../../univox/crates/univox-rtmp" }
+# Vendored TS3 driver crates (from univox 3755ba03) so NEk0 supports both
+# classic TeamSpeak 3 servers and self-hosted Univox servers locally.
+univox-core-ts3 = { path = "vendor/ts3/univox-core" }
+univox-ts3 = { path = "vendor/ts3/univox-ts3", default-features = false }
+univox-ts3-proto = { path = "vendor/ts3/univox-ts3-proto" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs", "process"] }
+bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -53,4 +60,7 @@ ndk-context = "0.1"
 # cpal depends on (0.9.1) so both share one compilation.
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.9"
+
+[dev-dependencies]
+async-trait = "0.1"
 

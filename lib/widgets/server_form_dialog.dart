@@ -33,11 +33,13 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
 
   bool _portsExpanded = false;
   String? _portError;
+  late ServerProtocol _protocol;
 
   @override
   void initState() {
     super.initState();
     final s = widget.existing;
+    _protocol = s?.protocol ?? ServerProtocol.auto;
     _nameCtrl = TextEditingController(text: s?.name ?? '');
     _addressCtrl = TextEditingController(text: s?.address ?? '');
     _nicknameCtrl = TextEditingController(text: s?.nickname ?? 'TeamSpeakUser');
@@ -125,6 +127,7 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
       serverQueryPort: serverQueryPort,
       fileTransferPort: fileTransferPort,
       serverQuerySshPort: serverQuerySshPort,
+      protocol: _protocol,
     );
 
     Navigator.of(context).pop(server);
@@ -144,6 +147,8 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
             _field(_nameCtrl, al.serverName, Icons.label_outline),
             const SizedBox(height: 12),
             _field(_addressCtrl, al.addressHint, Icons.dns_outlined),
+            const SizedBox(height: 12),
+            _buildProtocolSelector(al),
             const SizedBox(height: 12),
             _buildPortsSection(al),
             const SizedBox(height: 12),
@@ -237,6 +242,72 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
             ),
           ],
         ],
+      ],
+    );
+  }
+
+  Widget _buildProtocolSelector(AppLocalizations al) {
+    final options = <(ServerProtocol, String)>[
+      (ServerProtocol.ts3, al.protocolTs3),
+      (ServerProtocol.univox, al.protocolUnivox),
+      (ServerProtocol.auto, al.protocolAuto),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          al.serverProtocol,
+          style: GraphiteType.meta(
+            color: GraphiteColors.secondary,
+            fontSize: 12,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: GraphiteColors.canvas,
+            borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+            border: Border.all(color: GraphiteColors.outline),
+          ),
+          child: Row(
+            children: [
+              for (final (proto, label) in options)
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _protocol = proto),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      decoration: BoxDecoration(
+                        color: _protocol == proto
+                            ? GraphiteColors.chip
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(
+                          GraphiteRadii.chip - 2,
+                        ),
+                        border: _protocol == proto
+                            ? Border.all(color: GraphiteColors.outline)
+                            : null,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GraphiteType.meta(
+                          color: _protocol == proto
+                              ? GraphiteColors.ink
+                              : GraphiteColors.secondary,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

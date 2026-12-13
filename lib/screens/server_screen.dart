@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,13 +14,16 @@ import '../models/client.dart';
 import '../models/group.dart';
 import '../models/privilege.dart';
 import '../models/recording_settings.dart';
+import '../models/rtmp_stream.dart';
 import '../models/server_info.dart';
 import '../models/ts_state.dart';
 import '../screens/file_manager_screen.dart';
+import '../screens/rtmp_player_screen.dart';
 import '../services/avatar_cache.dart';
 import '../services/avatar_upload.dart';
 import '../services/foreground_service.dart';
 import '../services/recording_service.dart';
+import '../services/rtmp_service.dart';
 import '../services/ts_ffi.dart';
 import '../theme/graphite_query_tokens.dart';
 import '../theme/graphite_query_widgets.dart';
@@ -31,6 +35,7 @@ import '../widgets/chat_panel.dart';
 import '../widgets/connection_bar.dart';
 import '../widgets/position_edit_screen.dart';
 import '../widgets/privilege_key_dialog.dart';
+import '../widgets/rtmp_publish_dialog.dart';
 import '../widgets/server_edit_screen.dart';
 import '../widgets/spotlight_tour.dart';
 import '../widgets/voice_settings_panel.dart';
@@ -259,14 +264,11 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     });
     final connNotifier = ref.read(tsConnectionProvider.notifier);
 
-    final ownChannelId =
-        conn.clients
-            .where((c) => c.id == conn.ownClientId)
-            .firstOrNull
-            ?.channelId ??
-        conn.selectedChannelId;
     final currentChannelName =
-        conn.channels.where((c) => c.id == ownChannelId).firstOrNull?.name ??
+        conn.channels
+            .where((c) => c.id == conn.ownChannelId)
+            .firstOrNull
+            ?.name ??
         '';
 
     return Scaffold(
@@ -285,6 +287,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
           ),
           if (conn.connected && currentChannelName.isNotEmpty)
             _buildEditorialHeader(conn, currentChannelName),
+          if (conn.connected && conn.isUnivox) _buildRtmpBanner(conn),
           Expanded(
             child: conn.connecting
                 ? const Center(
@@ -408,12 +411,19 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final canMove = channel.permissionHints == 0 || channel.canModify;
     final siblings = _channelSiblings(channel);
     final idx = siblings.indexWhere((c) => c.id == channel.id);
+    final isUnivox = ref.read(tsConnectionProvider).isUnivox;
+    final activeStream = isUnivox
+        ? RtmpService.instance.streamForChannel(channel.id)
+        : null;
     final result = await showChannelMenu(
       context,
       channel,
       canCreateChannel: _canCreateChannels,
       canMoveUp: canMove && idx > 0,
       canMoveDown: canMove && idx >= 0 && idx < siblings.length - 1,
+      activeStream: activeStream,
+      canStopStream: _canStopStream(activeStream),
+      showRtmpActions: isUnivox,
     );
     if (!mounted || result == null) return;
     switch (result) {
@@ -432,6 +442,14 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
             ),
           ),
         );
+      case channelMenuWatchStream:
+        if (activeStream != null) {
+          await _watchChannelStream(channel, activeStream);
+        }
+      case channelMenuStartStream:
+        await _startChannelStream(channel);
+      case channelMenuStopStream:
+        await _stopChannelStream(channel.id);
       case channelMenuCreateSub:
         await _createChannel(parentId: channel.id);
       case channelMenuEdit:
@@ -451,32 +469,384 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     return TsChannel.resolveOrder(
       conn.channels.where((c) => c.parentId == channel.parentId).toList()
         ..sort((a, b) => a.id.compareTo(b.id)),
+      linkedList: conn.isTs3,
     );
   }
 
-  /// Moves a channel one slot among its siblings (linked-list predecessor swap).
+  /// Moves a channel one slot among its siblings (linked-list predecessor swap
+  /// for TS3, numeric `(order, id)` reindexing for Univox).
   Future<void> _moveChannel(TsChannel channel, {required bool up}) async {
+    final conn = ref.read(tsConnectionProvider);
     final siblings = _channelSiblings(channel);
     final idx = siblings.indexWhere((c) => c.id == channel.id);
     if (idx < 0 || (up ? idx == 0 : idx >= siblings.length - 1)) return;
     final notifier = ref.read(tsConnectionProvider.notifier);
-    final String? error;
-    if (up) {
-      final prev = siblings[idx - 1];
-      error =
-          await notifier.editChannel(
-            channel.id,
-            order: idx >= 2 ? siblings[idx - 2].id : 0,
-          ) ??
-          await notifier.editChannel(prev.id, order: channel.id);
+    String? error;
+    if (conn.isTs3) {
+      if (up) {
+        final prev = siblings[idx - 1];
+        error =
+            await notifier.editChannel(
+              channel.id,
+              order: idx >= 2 ? siblings[idx - 2].id : 0,
+            ) ??
+            await notifier.editChannel(prev.id, order: channel.id);
+      } else {
+        final next = siblings[idx + 1];
+        error =
+            await notifier.editChannel(channel.id, order: next.id) ??
+            await notifier.editChannel(next.id, order: channel.order);
+      }
     } else {
-      final next = siblings[idx + 1];
-      error =
-          await notifier.editChannel(channel.id, order: next.id) ??
-          await notifier.editChannel(next.id, order: channel.order);
+      final swapIdx = up ? idx - 1 : idx + 1;
+      final reordered = List<TsChannel>.of(siblings);
+      final moved = reordered.removeAt(idx);
+      reordered.insert(swapIdx, moved);
+      for (var i = 0; i < reordered.length; i++) {
+        if (reordered[i].order != i) {
+          error = await notifier.editChannel(reordered[i].id, order: i);
+          if (error != null) break;
+        }
+      }
     }
     if (!mounted) return;
     _reportOp(error, AppLocalizations.of(context).channelMoved);
+  }
+
+  bool _canStopStream(RtmpStreamInfo? stream) {
+    if (stream == null) return false;
+    final ownClientId = ref.read(tsConnectionProvider).ownClientId;
+    if (ownClientId > 0 && stream.publisherId == ownClientId) return true;
+    return _ownPrivilegeTier == PrivilegeTier.admin;
+  }
+
+  Future<bool> _ensureJoinedForStream(TsChannel channel) async {
+    if (ref.read(tsConnectionProvider).ownChannelId == channel.id) {
+      return true;
+    }
+    final al = AppLocalizations.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(channel.name),
+        content: Text(
+          al.rtmpJoinChannelFirst(channel.name),
+          style: GraphiteType.body(color: GraphiteColors.secondary),
+        ),
+        actions: [
+          GraphitePillButton.compact(
+            label: al.cancel,
+            variant: GraphitePillVariant.ghost,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          GraphitePillButton.compact(
+            label: al.rtmpJoinAndContinue,
+            variant: GraphitePillVariant.primary,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return false;
+    await _onChannelTap(channel);
+    for (var i = 0; i < 20; i++) {
+      if (!mounted) return false;
+      if (ref.read(tsConnectionProvider).ownChannelId == channel.id) {
+        return true;
+      }
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    return mounted && ref.read(tsConnectionProvider).ownChannelId == channel.id;
+  }
+
+  Future<String?> _promptStreamPassword() async {
+    final al = AppLocalizations.of(context);
+    final ctrl = TextEditingController();
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(al.rtmpPasswordPromptTitle),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          obscureText: true,
+          decoration: InputDecoration(hintText: al.rtmpPasswordPromptHint),
+        ),
+        actions: [
+          GraphitePillButton.compact(
+            label: al.cancel,
+            variant: GraphitePillVariant.ghost,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+          GraphitePillButton.compact(
+            label: al.ok,
+            variant: GraphitePillVariant.primary,
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return res;
+  }
+
+  Future<void> _watchChannelStream(
+    TsChannel channel,
+    RtmpStreamInfo stream,
+  ) async {
+    if (!await _ensureJoinedForStream(channel) || !mounted) return;
+    final al = AppLocalizations.of(context);
+    var password = '';
+    if (stream.hasPassword) {
+      final entered = await _promptStreamPassword();
+      if (entered == null || !mounted) return;
+      password = entered;
+    }
+
+    while (mounted) {
+      final res = await RtmpService.instance.requestPlayTicket(
+        channelId: channel.id,
+        password: password,
+      );
+      if (!mounted) return;
+      if (res.ok && res.data != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => RtmpPlayerScreen(
+              ticket: res.data!,
+              streamInfo: stream,
+              channelName: channel.name,
+              canStop: _canStopStream(stream),
+              password: password,
+            ),
+          ),
+        );
+        return;
+      }
+      if (res.errorCode == RtmpErrorCodes.invalidPassword) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(al.rtmpErrInvalidPassword)));
+        final entered = await _promptStreamPassword();
+        if (entered == null || !mounted) return;
+        password = entered;
+        continue;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(rtmpErrorMessage(al, res.errorCode, res.error))),
+      );
+      return;
+    }
+  }
+
+  Future<void> _startChannelStream(TsChannel channel) async {
+    if (!await _ensureJoinedForStream(channel) || !mounted) return;
+    await showRtmpPublishDialog(
+      context,
+      channelId: channel.id,
+      channelName: channel.name,
+    );
+  }
+
+  Future<void> _stopChannelStream(int channelId) async {
+    final res = await RtmpService.instance.stopStream(channelId: channelId);
+    if (!mounted || res.ok) return;
+    if (res.error != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(res.error!)));
+    }
+  }
+
+  String _formatDurationMs(int ms) {
+    final totalSeconds = (ms ~/ 1000).clamp(0, 86400 * 10);
+    final h = totalSeconds ~/ 3600;
+    final m = (totalSeconds % 3600) ~/ 60;
+    final s = totalSeconds % 60;
+    final mm = m.toString().padLeft(2, '0');
+    final ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+  }
+
+  Widget _buildRtmpBanner(TsConnectionState conn) {
+    return ListenableBuilder(
+      listenable: RtmpService.instance,
+      builder: (context, _) {
+        final al = AppLocalizations.of(context);
+        final push = RtmpService.instance.pushStatus;
+        final ownCid = conn.ownChannelId;
+        final activeInOwn = ownCid != null
+            ? RtmpService.instance.streamForChannel(ownCid)
+            : null;
+        if (!push.active && activeInOwn == null) {
+          return const SizedBox.shrink();
+        }
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            GraphiteSpacing.margin,
+            0,
+            GraphiteSpacing.margin,
+            10,
+          ),
+          child: GraphiteModule(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: push.active
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          const GraphiteAsterisk(size: 14),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  push.isExternal
+                                      ? (push.isLive
+                                            ? (push.title.isNotEmpty
+                                                  ? push.title
+                                                  : al.rtmpLiveBadge)
+                                            : al.rtmpExternalPublishing)
+                                      : al.rtmpStreamingFile(push.fileName),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GraphiteType.moduleHead(fontSize: 14),
+                                ),
+                                if (!push.isExternal && push.elapsedMs > 0)
+                                  Text(
+                                    push.durationMs > 0
+                                        ? '${_formatDurationMs(push.elapsedMs)} / ${_formatDurationMs(push.durationMs)} · ${push.backend}'
+                                        : '${_formatDurationMs(push.elapsedMs)} · ${push.backend}',
+                                    style: GraphiteType.meta(
+                                      fontSize: 12,
+                                      tabularDigits: true,
+                                    ),
+                                  )
+                                else if (push.isExternal &&
+                                    !push.isLive &&
+                                    push.streamKey.isNotEmpty) ...[
+                                  Text(
+                                    push.streamKey,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GraphiteType.monoIndex(
+                                      color: GraphiteColors.secondary,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                  if (push.expiresAtMs > 0) ...[
+                                    const SizedBox(height: 2),
+                                    _RtmpExpiryCountdown(
+                                      expiresAtMs: push.expiresAtMs,
+                                      onRegenerate: () {
+                                        final ch = conn.channels
+                                            .where(
+                                              (c) => c.id == push.channelId,
+                                            )
+                                            .firstOrNull;
+                                        if (ch != null) {
+                                          showRtmpPublishDialog(
+                                            context,
+                                            channelId: ch.id,
+                                            channelName: ch.name,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ],
+                              ],
+                            ),
+                          ),
+                          if (push.isExternal &&
+                              !push.isLive &&
+                              push.streamKey.isNotEmpty)
+                            IconButton(
+                              tooltip: al.rtmpStreamKey,
+                              icon: const Icon(Icons.copy_rounded, size: 17),
+                              color: GraphiteColors.ink,
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: push.streamKey),
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(al.rtmpCopied)),
+                                );
+                              },
+                            ),
+                          GraphitePillButton.compact(
+                            label: al.rtmpStopStream,
+                            variant: GraphitePillVariant.ghost,
+                            onPressed: () => _stopChannelStream(push.channelId),
+                          ),
+                        ],
+                      ),
+                      if (!push.isExternal && push.progress != null) ...[
+                        const SizedBox(height: 8),
+                        GraphiteProgressLine(
+                          value: push.progress,
+                          accent: true,
+                        ),
+                      ],
+                    ],
+                  )
+                : Row(
+                    children: [
+                      GraphiteChip.status(
+                        label: al.rtmpLiveBadge,
+                        dotTeal: true,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          activeInOwn!.title.isNotEmpty
+                              ? activeInOwn.title
+                              : al.rtmpChannelLiveBy(
+                                  activeInOwn.publisherNickname,
+                                ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GraphiteType.rowLabel(
+                            fontSize: 14,
+                            color: GraphiteColors.ink,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GraphitePillButton.compact(
+                        label: al.rtmpWatchStream,
+                        variant: GraphitePillVariant.primary,
+                        onPressed: () {
+                          final ch = conn.channels
+                              .where((c) => c.id == activeInOwn.channelId)
+                              .firstOrNull;
+                          if (ch != null) {
+                            _watchChannelStream(ch, activeInOwn);
+                          }
+                        },
+                      ),
+                      if (_canStopStream(activeInOwn)) ...[
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: al.rtmpStopStream,
+                          icon: const Icon(
+                            Icons.stop_circle_outlined,
+                            size: 20,
+                          ),
+                          color: GraphiteColors.ink,
+                          onPressed: () =>
+                              _stopChannelStream(activeInOwn.channelId),
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+        );
+      },
+    );
   }
 
   /// Tap/long-press/right-click on the server root node: pops the server
@@ -744,55 +1114,65 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
               child: Material(
                 key: _treeBodyKey,
                 type: MaterialType.transparency,
-                child: ChannelTree(
-                  channels: conn.channels,
-                  // Every client on the server is nested under its channel, so
-                  // members of other channels are directly tappable.
-                  clients: conn.clients,
-                  selectedChannelId: conn.selectedChannelId,
-                  // Our own talk power decides whether a channel's
-                  // needed-talk-power bars us from speaking there.
-                  ownTalkPower:
-                      conn.clients
-                          .where((c) => c.id == conn.ownClientId)
-                          .firstOrNull
-                          ?.talkPower ??
-                      0,
-                  // Fixed gestures: short tap joins, long press / right-click
-                  // opens the menu, drag moves the channel (see onChannelDrop).
-                  onChannelTap: _onChannelTap,
-                  onChannelMenu: _onChannelMenu,
-                  // Open-lock hint for channels whose password is already
-                  // cached for this session.
-                  sessionPasswordKnown: (channelId) =>
-                      ref
-                          .read(tsConnectionProvider.notifier)
-                          .channelPassword(channelId) !=
-                      null,
-                  // Server groups for the privileged-identity badges; empty
-                  // while the group list is unavailable.
-                  serverGroups: _serverGroups,
-                  // TS3-style server root node; tapping / long-pressing /
-                  // right-clicking it always pops the server menu (edit
-                  // server / create channel), no permission gating.
-                  serverName: conn.serverName,
-                  onServerMenu: _onServerMenu,
-                  // Long-press drag: re-parent / re-order the dragged channel.
-                  onChannelDrop: _onChannelDrop,
-                  // Long-press drag of a user row: move them into the target
-                  // channel (dropping our own row joins it instead).
-                  ownClientId: conn.ownClientId,
-                  onClientDrop: _onClientDrop,
-                  // Tapping yourself opens the same voice settings as
-                  // long-pressing the mic; tapping others opens their
-                  // per-client volume + poke sheet.
-                  onClientTap: (clientId) {
-                    if (clientId == conn.ownClientId) {
-                      _showVoiceSettings(notifier);
-                    } else {
-                      _showClientVolume(clientId);
-                    }
-                  },
+                child: ListenableBuilder(
+                  listenable: RtmpService.instance,
+                  builder: (context, _) => ChannelTree(
+                    channels: conn.channels,
+                    // Every client on the server is nested under its channel, so
+                    // members of other channels are directly tappable.
+                    clients: conn.clients,
+                    selectedChannelId: conn.selectedChannelId,
+                    // Our own talk power decides whether a channel's
+                    // needed-talk-power bars us from speaking there.
+                    ownTalkPower:
+                        conn.clients
+                            .where((c) => c.id == conn.ownClientId)
+                            .firstOrNull
+                            ?.talkPower ??
+                        0,
+                    // Fixed gestures: short tap joins, long press / right-click
+                    // opens the menu, drag moves the channel (see onChannelDrop).
+                    onChannelTap: _onChannelTap,
+                    onChannelMenu: _onChannelMenu,
+                    // Open-lock hint for channels whose password is already
+                    // cached for this session.
+                    sessionPasswordKnown: (channelId) =>
+                        ref
+                            .read(tsConnectionProvider.notifier)
+                            .channelPassword(channelId) !=
+                        null,
+                    // Server groups for the privileged-identity badges; empty
+                    // while the group list is unavailable.
+                    serverGroups: _serverGroups,
+                    // TS3-style server root node; tapping / long-pressing /
+                    // right-clicking it always pops the server menu (edit
+                    // server / create channel), no permission gating.
+                    serverName: conn.serverName,
+                    onServerMenu: _onServerMenu,
+                    // Long-press drag: re-parent / re-order the dragged channel.
+                    onChannelDrop: _onChannelDrop,
+                    // Long-press drag of a user row: move them into the target
+                    // channel (dropping our own row joins it instead).
+                    ownClientId: conn.ownClientId,
+                    onClientDrop: _onClientDrop,
+                    useLinkedListOrder: conn.isTs3,
+                    rtmpStreams: conn.isUnivox
+                        ? RtmpService.instance.streamsByChannel
+                        : const {},
+                    onChannelStreamTap: conn.isUnivox
+                        ? _watchChannelStream
+                        : null,
+                    // Tapping yourself opens the same voice settings as
+                    // long-pressing the mic; tapping others opens their
+                    // per-client volume + poke sheet.
+                    onClientTap: (clientId) {
+                      if (clientId == conn.ownClientId) {
+                        _showVoiceSettings(notifier);
+                      } else {
+                        _showClientVolume(clientId);
+                      }
+                    },
+                  ),
                 ),
               ),
             ),
@@ -900,6 +1280,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
           .canManagePermissions,
       ownPrivilegeTier: ownPrivilegeTier,
       channels: conn.channels,
+      isTs3: conn.isTs3,
       onOpenChat: () => _openPrivateChat(client.id),
     );
 
@@ -1246,10 +1627,12 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const GraphiteSheetHandle(),
-                      _AvatarSection(conn: live, notifier: notifier),
-                      const SizedBox(height: 16),
-                      const GraphiteHairline(),
-                      const SizedBox(height: 16),
+                      if (live.isTs3) ...[
+                        _AvatarSection(conn: live, notifier: notifier),
+                        const SizedBox(height: 16),
+                        const GraphiteHairline(),
+                        const SizedBox(height: 16),
+                      ],
                       VoiceSettingsPanel(conn: live, notifier: notifier),
                     ],
                   );
@@ -1714,6 +2097,10 @@ class _ClientVolumeSheet extends StatefulWidget {
   /// Snapshot of the channel roster for the move-to-channel picker.
   final List<TsChannel> channels;
 
+  /// True when connected to a TeamSpeak 3 server (gates TS3-only channel-group
+  /// and direct-permission dialogs).
+  final bool isTs3;
+
   /// Opens the chat panel on this client's private conversation (the screen
   /// closes this sheet first).
   final VoidCallback onOpenChat;
@@ -1726,6 +2113,7 @@ class _ClientVolumeSheet extends StatefulWidget {
     required this.ownCanManagePermissions,
     required this.ownPrivilegeTier,
     required this.channels,
+    this.isTs3 = false,
     required this.onOpenChat,
   });
 
@@ -1921,20 +2309,22 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                 onPressed: () =>
                     _requireDbid(() => _showServerGroupsDialog(context)),
               ),
-              _actionButton(
-                context,
-                icon: Icons.badge_outlined,
-                label: al.menuChannelGroups,
-                onPressed: () =>
-                    _requireDbid(() => _showChannelGroupsDialog(context)),
-              ),
-              _actionButton(
-                context,
-                icon: Icons.admin_panel_settings_outlined,
-                label: al.menuGrantRevokePerms,
-                onPressed: () =>
-                    _requireDbid(() => _showGrantPermDialog(context)),
-              ),
+              if (widget.isTs3) ...[
+                _actionButton(
+                  context,
+                  icon: Icons.badge_outlined,
+                  label: al.menuChannelGroups,
+                  onPressed: () =>
+                      _requireDbid(() => _showChannelGroupsDialog(context)),
+                ),
+                _actionButton(
+                  context,
+                  icon: Icons.admin_panel_settings_outlined,
+                  label: al.menuGrantRevokePerms,
+                  onPressed: () =>
+                      _requireDbid(() => _showGrantPermDialog(context)),
+                ),
+              ],
             ],
           ],
         ),
@@ -3081,6 +3471,102 @@ class _BanDialogState extends State<_BanDialog> {
           onPressed: () =>
               Navigator.of(context).pop((_seconds, _controller.text.trim())),
         ),
+      ],
+    );
+  }
+}
+
+class _RtmpExpiryCountdown extends StatefulWidget {
+  final int expiresAtMs;
+  final VoidCallback onRegenerate;
+
+  const _RtmpExpiryCountdown({
+    required this.expiresAtMs,
+    required this.onRegenerate,
+  });
+
+  @override
+  State<_RtmpExpiryCountdown> createState() => _RtmpExpiryCountdownState();
+}
+
+class _RtmpExpiryCountdownState extends State<_RtmpExpiryCountdown> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(_RtmpExpiryCountdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expiresAtMs != widget.expiresAtMs) {
+      _syncTimer();
+    }
+  }
+
+  void _syncTimer() {
+    _timer?.cancel();
+    if (widget.expiresAtMs <= 0) return;
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_remaining == Duration.zero) {
+        t.cancel();
+      }
+      setState(() {});
+    });
+  }
+
+  Duration get _remaining {
+    final diff = DateTime.fromMillisecondsSinceEpoch(
+      widget.expiresAtMs,
+    ).difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final al = AppLocalizations.of(context);
+    final rem = _remaining;
+    final expired = rem == Duration.zero;
+    return Row(
+      children: [
+        Flexible(
+          child: Text(
+            expired
+                ? al.rtmpKeyExpired
+                : al.rtmpExpiresIn(formatRtmpElapsed(rem)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GraphiteType.monoIndex(
+              fontSize: 11.5,
+              color: expired ? GraphiteColors.ink : GraphiteColors.secondary,
+            ),
+          ),
+        ),
+        if (expired) ...[
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: widget.onRegenerate,
+            child: Text(
+              al.rtmpRegenerateKey,
+              style: GraphiteType.meta(
+                fontSize: 11.5,
+                color: GraphiteColors.ink,
+              ).copyWith(decoration: TextDecoration.underline),
+            ),
+          ),
+        ],
       ],
     );
   }

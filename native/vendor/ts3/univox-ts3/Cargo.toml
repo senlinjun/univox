@@ -1,0 +1,27 @@
+[package]
+name = "univox-ts3"
+description = "Vendored TeamSpeak 3 driver for NEk0 (native client protocol + ServerQuery)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+
+[dependencies]
+univox-core = { package = "univox-core-ts3", path = "../univox-core" }
+univox-ts3-proto = { path = "../univox-ts3-proto" }
+sha1 = "0.10"
+md-5 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync", "signal", "process", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures = "0.3"
+thiserror = "2"
+tracing = "0.1"
+bytes = "1"
+base64 = "0.22"
+rand = "0.8"
+num-bigint-dig = "0.8"
+quicklz = "0.3"
+curve25519-dalek = "4"
+async-trait = "0.1"
