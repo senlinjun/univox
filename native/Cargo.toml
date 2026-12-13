@@ -45,6 +45,9 @@ arc-swap = "1"
 # mic uplink. 48 kHz / 480-sample frames, i16-range f32 input, returns the
 # frame voice probability (see native/src/vad.rs).
 nnnoiseless = "0.5"
+# Embedded Lua 5.4 scripting engine for cross-platform third-party plugins.
+# `vendored` compiles ANSI C via the `cc` crate (no cmake / libclang / libc++).
+mlua = { version = "0.12", features = ["lua54", "vendored", "serde", "send"] }
 
 # Android-only: cpal/oboe resolve the JVM through ndk-context and query
 # AudioTrack buffer sizes via JNI when building streams. The context is

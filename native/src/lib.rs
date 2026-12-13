@@ -1,6 +1,7 @@
 mod agc;
 mod api;
 mod mic_pipeline;
+pub mod plugin;
 mod recording;
 mod rtmp_push;
 mod ts3_backend;
@@ -133,13 +134,18 @@ pub enum Command {
     UsePrivilegeKey { token: String, op_token: String },
     Disconnect,
     SendAudio { data: Vec<f32> },
-    /// Play the user-configured entry sound: broadcast the decoded 48 kHz
-    /// mono PCM as real-time paced voice packets into the current channel,
-    /// optionally echoed locally through the SFX mixer (kind 38). While it
-    /// is on the air, live mic uplink is suppressed (see
-    /// [ENTRY_SOUND_PLAYING]) so injected and live packets do not
-    /// interleave.
-    PlayEntrySound { data: Vec<f32>, echo: bool },
+    /// Broadcast a decoded 48 kHz mono PCM clip as real-time paced voice
+    /// packets into the current channel, optionally echoed locally through the
+    /// SFX mixer (kind 38). While active, live mic uplink is suppressed (see
+    /// [ENTRY_SOUND_PLAYING]) so injected and live packets do not interleave.
+    InjectAudio {
+        data: Vec<f32>,
+        echo: bool,
+        gain: f32,
+        interrupt: bool,
+    },
+    /// Immediately abort any in-flight `InjectAudio` broadcast.
+    StopInjectAudio,
     // File transfer commands (see FtTask / FT_TASKS below). `cid` is the
     // channel whose file storage is addressed; remote paths start with '/',
     // passwords are plaintext (encoded per-command where the protocol needs
@@ -388,6 +394,42 @@ pub enum TsEvent {
     },
     #[serde(rename = "rtmp_push_state")]
     RtmpPushState { status: TsRtmpPushStatus },
+    #[serde(rename = "plugin_host_call")]
+    PluginHostCall {
+        plugin_id: String,
+        action: String,
+        payload: serde_json::Value,
+    },
+    #[serde(rename = "plugin_fault")]
+    PluginFault {
+        plugin_id: String,
+        error: String,
+        disabled: bool,
+    },
+}
+
+/// Capabilities supported by each protocol backend so plugins can adapt
+/// cleanly across TeamSpeak 3, Univox, and future protocols.
+pub fn protocol_capabilities(protocol: &str) -> &'static [&'static str] {
+    match protocol {
+        "ts3" => &[
+            "voice",
+            "chat",
+            "poke",
+            "file_transfer",
+            "permissions",
+            "privilege_key",
+        ],
+        "univox" => &[
+            "voice",
+            "chat",
+            "poke",
+            "file_transfer",
+            "permissions",
+            "rtmp_stream",
+        ],
+        _ => &[],
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -921,6 +963,8 @@ impl JitterStats {
 pub struct TsConnection {
     pub connected: bool,
     pub connecting: bool,
+    /// Currently connected backend protocol: `"ts3"`, `"univox"`, or `""`.
+    pub active_protocol: String,
     pub server_name: String,
     /// Server property snapshot for the server-settings dialog prefill
     /// (`ts_get_server_info`). Refreshed by `refresh_from_book`, so a
@@ -977,6 +1021,7 @@ impl TsConnection {
         Self {
             connected: false,
             connecting: false,
+            active_protocol: String::new(),
             server_name: String::new(),
             server_max_clients: None,
             server_welcome_message: String::new(),
@@ -998,6 +1043,15 @@ impl TsConnection {
             rtmp_streams: Vec::new(),
         }
     }
+
+    pub fn push_event(&mut self, ev: TsEvent) {
+        crate::plugin::enqueue_ts_event(&ev, &self.active_protocol);
+        self.pending_events.push_back(ev);
+    }
+}
+
+pub(crate) fn emit_event(ev: TsEvent) {
+    STATE.lock().push_event(ev);
 }
 
 pub static STATE: Lazy<Mutex<TsConnection>> = Lazy::new(|| Mutex::new(TsConnection::new()));
@@ -1159,12 +1213,24 @@ pub static SFX_SUPPRESS_DISCONNECT: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::
 /// alone so the sound can finish; the deferred task performs the teardown.
 pub static SFX_DEFERRED_TEARDOWN: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(false));
 
-/// Set while the entry sound (Command::PlayEntrySound) is being broadcast:
+/// Set while an injected audio clip (Command::InjectAudio) is being broadcast:
 /// the event loop's SendAudio path checks it and runs the mic pipeline in
 /// analyze-only mode, so live speech is not sent on top of the injected
 /// packets. Cleared by the pacing task when the sound finished and by
 /// `teardown_output_state()` on disconnect.
 pub static ENTRY_SOUND_PLAYING: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(false));
+
+/// Generation counter for `Command::InjectAudio`; bumped to interrupt or stop
+/// an in-flight broadcast immediately.
+pub static AUDIO_INJECT_GEN: Lazy<AtomicU64> = Lazy::new(|| AtomicU64::new(0));
+
+/// Dynamic local WAV sample slot for plugins (`SFX_PLUGIN_LOCAL = 39`), read
+/// lock-free inside `gen_output_mix_frame`.
+pub static SFX_PLUGIN_SAMPLE: Lazy<arc_swap::ArcSwap<Option<std::sync::Arc<Vec<f32>>>>> =
+    Lazy::new(|| arc_swap::ArcSwap::from_pointee(None));
+
+/// Linear gain (stored as `f32::to_bits`) applied to `SFX_PLUGIN_SAMPLE`.
+pub static SFX_PLUGIN_GAIN: Lazy<AtomicU32> = Lazy::new(|| AtomicU32::new(1.0_f32.to_bits()));
 
 /// Drop all pending SFX requests (e.g. when the output stream is rebuilt).
 pub fn clear_sfx_queue() {

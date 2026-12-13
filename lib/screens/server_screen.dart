@@ -17,6 +17,9 @@ import '../models/recording_settings.dart';
 import '../models/rtmp_stream.dart';
 import '../models/server_info.dart';
 import '../models/ts_state.dart';
+import '../plugins/plugin_manager.dart';
+import '../plugins/ui/plugin_icon_resolver.dart';
+import '../plugins/ui/plugin_manager_screen.dart';
 import '../screens/file_manager_screen.dart';
 import '../screens/rtmp_player_screen.dart';
 import '../services/avatar_cache.dart';
@@ -261,7 +264,20 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       if (next == null || !mounted) return;
       _showPokeReceivedDialog(next);
     });
+    ref.listen(tsConnectionProvider.select((s) => s.pluginToastMessage), (
+      prev,
+      next,
+    ) {
+      if (next == null || next.isEmpty || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(next)));
+      ref.read(tsConnectionProvider.notifier).clearPluginToast();
+    });
     final connNotifier = ref.read(tsConnectionProvider.notifier);
+    final pluginState = ref.watch(pluginManagerProvider);
+    final activeProto = conn.activeProtocol.wireValue;
+    final toolbarActions = conn.connected
+        ? pluginState.toolbarActionsFor(activeProto)
+        : const <ResolvedPluginAction>[];
 
     return Scaffold(
       // bottom: false — the bottom controls bar extends into the gesture-nav
@@ -277,6 +293,9 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                 connNotifier.disconnect();
               },
               onShowGuide: _showGuide,
+              onPlugins: conn.connected
+                  ? () => _onToolbarPlugins(toolbarActions, activeProto)
+                  : null,
             ),
             if (conn.connected && conn.isUnivox) _buildRtmpBanner(conn),
             Expanded(
@@ -358,10 +377,15 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final canMove = channel.permissionHints == 0 || channel.canModify;
     final siblings = _channelSiblings(channel);
     final idx = siblings.indexWhere((c) => c.id == channel.id);
-    final isUnivox = ref.read(tsConnectionProvider).isUnivox;
+    final conn = ref.read(tsConnectionProvider);
+    final activeProto = conn.activeProtocol.wireValue;
+    final isUnivox = conn.isUnivox;
     final activeStream = isUnivox
         ? RtmpService.instance.streamForChannel(channel.id)
         : null;
+    final pluginActions = ref
+        .read(pluginManagerProvider)
+        .channelMenuActionsFor(activeProto);
     final result = await showChannelMenu(
       context,
       channel,
@@ -371,8 +395,24 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       activeStream: activeStream,
       canStopStream: _canStopStream(activeStream),
       showRtmpActions: isUnivox,
+      pluginActions: pluginActions,
     );
     if (!mounted || result == null) return;
+    if (result.startsWith('plugin:')) {
+      final parts = result.split(':');
+      if (parts.length >= 3) {
+        final pluginId = parts[1];
+        final actionId = parts.sublist(2).join(':');
+        ref
+            .read(pluginManagerProvider.notifier)
+            .invokeUiAction(pluginId, actionId, {
+              'channel_id': channel.id,
+              'channel_name': channel.name,
+              'protocol': activeProto,
+            });
+      }
+      return;
+    }
     switch (result) {
       case channelMenuJoin:
         await _onChannelTap(channel);
@@ -1252,6 +1292,11 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
         .firstOrNull;
     final ownPrivilegeTier = _ownPrivilegeTier;
 
+    final activeProto = conn.activeProtocol.wireValue;
+    final pluginClientActions = ref
+        .read(pluginManagerProvider)
+        .clientMenuActionsFor(activeProto);
+
     final sheet = _ClientVolumeSheet(
       client: client,
       notifier: connNotifier,
@@ -1268,6 +1313,18 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       channels: conn.channels,
       isTs3: conn.isTs3,
       onOpenChat: () => _openPrivateChat(client.id),
+      pluginActions: pluginClientActions,
+      onPluginAction: (a) {
+        ref
+            .read(pluginManagerProvider.notifier)
+            .invokeUiAction(a.pluginId, a.action.id, {
+              'client_id': client.id,
+              'nickname': client.nickname,
+              'channel_id': client.channelId,
+              'uid': client.uid ?? '',
+              'protocol': activeProto,
+            });
+      },
     );
 
     // Wide (desktop) windows get a centered dialog instead of a bottom
@@ -1343,6 +1400,109 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
 
   /// Prefix for the chat bar preview when the newest message is not a
   /// channel message (null = plain channel chat, shown without a prefix).
+  void _onToolbarPlugins(
+    List<ResolvedPluginAction> actions,
+    String activeProto,
+  ) {
+    if (actions.length == 1) {
+      final a = actions.first;
+      ref.read(pluginManagerProvider.notifier).invokeUiAction(
+        a.pluginId,
+        a.action.id,
+        {'protocol': activeProto},
+      );
+      return;
+    }
+    final al = AppLocalizations.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF12122A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.extension_outlined,
+                      size: 18,
+                      color: Colors.blueAccent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        al.pluginActionsTitle,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: Color(0xFF2A2A4A)),
+              for (final a in actions)
+                ListTile(
+                  leading: Icon(
+                    resolvePluginIcon(a.action.icon),
+                    size: 20,
+                    color: Colors.blueAccent,
+                  ),
+                  title: Text(
+                    a.action.label,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    a.pluginName,
+                    style: const TextStyle(color: Colors.grey, fontSize: 11),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    ref.read(pluginManagerProvider.notifier).invokeUiAction(
+                      a.pluginId,
+                      a.action.id,
+                      {'protocol': activeProto},
+                    );
+                  },
+                ),
+              ListTile(
+                leading: const Icon(
+                  Icons.settings_outlined,
+                  size: 20,
+                  color: Colors.grey,
+                ),
+                title: Text(
+                  al.pluginsManage,
+                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const PluginManagerScreen(),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   String? _conversationPrefix(TsConnectionState conn, String conversation) {
     if (conversation == 'server') {
       return AppLocalizations.of(context).chatServer;
@@ -2054,6 +2214,9 @@ class _ClientVolumeSheet extends StatefulWidget {
   /// closes this sheet first).
   final VoidCallback onOpenChat;
 
+  final List<ResolvedPluginAction> pluginActions;
+  final void Function(ResolvedPluginAction action)? onPluginAction;
+
   const _ClientVolumeSheet({
     required this.client,
     required this.notifier,
@@ -2064,6 +2227,8 @@ class _ClientVolumeSheet extends StatefulWidget {
     required this.channels,
     this.isTs3 = false,
     required this.onOpenChat,
+    this.pluginActions = const [],
+    this.onPluginAction,
   });
 
   @override
@@ -2281,6 +2446,21 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                       _requireDbid(() => _showGrantPermDialog(context)),
                 ),
               ],
+            ],
+            if (widget.pluginActions.isNotEmpty &&
+                widget.onPluginAction != null) ...[
+              const Divider(height: 1, color: Color(0xFF2A2A4A)),
+              const SizedBox(height: 12),
+              for (final item in widget.pluginActions)
+                _actionButton(
+                  context,
+                  icon: resolvePluginIcon(item.action.icon),
+                  label: item.action.label,
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    widget.onPluginAction!(item);
+                  },
+                ),
             ],
           ],
         ),

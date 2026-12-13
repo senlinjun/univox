@@ -1,0 +1,208 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:NEk0/plugins/plugin_package_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Uint8List _buildZip(Map<String, String> files) {
+  final archive = Archive();
+  for (final entry in files.entries) {
+    final bytes = utf8.encode(entry.value);
+    archive.addFile(ArchiveFile(entry.key, bytes.length, bytes));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+}
+
+void main() {
+  late Directory tempDir;
+  late Directory docsDir;
+  late Directory pluginsDir;
+  late PluginPackageStore store;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    tempDir = await Directory.systemTemp.createTemp('nek0_store_test_');
+    docsDir = Directory('${tempDir.path}/docs')..createSync(recursive: true);
+    pluginsDir = Directory('${docsDir.path}/plugins');
+    store = PluginPackageStore(
+      rootDirOverride: pluginsDir,
+      docsDirOverride: docsDir,
+      assetLoader: (key) async {
+        if (key.endsWith('manifest.json')) {
+          return File(
+            'assets/plugins/entry_sound/manifest.json',
+          ).readAsString();
+        }
+        return File('assets/plugins/entry_sound/main.lua').readAsString();
+      },
+    );
+  });
+
+  tearDown(() async {
+    if (await tempDir.exists()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  test(
+    'installs top-level wrapped zip and preserves data on upgrade',
+    () async {
+      final zip = _buildZip({
+        'MyPlugin/manifest.json': jsonEncode({
+          'schema_version': 1,
+          'id': 'org.test.wrapped',
+          'name': 'Wrapped',
+          'version': '1.0.0',
+          'entry': 'main.lua',
+          'permissions': ['commands'],
+        }),
+        'MyPlugin/main.lua': 'nek0.log("info", "v1")',
+      });
+
+      final installed = await store.installZipBytes(zip);
+      expect(installed.manifest.id, 'org.test.wrapped');
+      expect(File('${installed.dirPath}/main.lua').existsSync(), isTrue);
+
+      // Store a user setting file under data/
+      final rel = await store.storeSettingFile(
+        pluginId: 'org.test.wrapped',
+        settingKey: 'clip',
+        bytes: Uint8List.fromList([1, 2, 3, 4]),
+        fileName: 'beep.wav',
+      );
+      expect(rel, 'data/clip.wav');
+
+      // Upgrade same plugin: data/clip.wav must survive
+      final zipV2 = _buildZip({
+        'manifest.json': jsonEncode({
+          'schema_version': 1,
+          'id': 'org.test.wrapped',
+          'name': 'Wrapped',
+          'version': '2.0.0',
+          'entry': 'main.lua',
+        }),
+        'main.lua': 'nek0.log("info", "v2")',
+      });
+      await store.installZipBytes(zipV2);
+      expect(File('${installed.dirPath}/data/clip.wav').existsSync(), isTrue);
+      expect(
+        File('${installed.dirPath}/main.lua').readAsStringSync(),
+        contains('v2'),
+      );
+
+      final list = await store.listInstalled();
+      expect(list.single.manifest.version, '2.0.0');
+
+      await store.uninstall('org.test.wrapped');
+      expect(Directory(installed.dirPath).existsSync(), isFalse);
+      expect(await store.listInstalled(), isEmpty);
+    },
+  );
+
+  test(
+    'rejects path traversal, missing manifest, and missing entry script',
+    () {
+      final traversalZip = _buildZip({
+        '../evil.lua': 'x',
+        'manifest.json': jsonEncode({
+          'schema_version': 1,
+          'id': 'org.test.evil',
+          'name': 'Evil',
+          'version': '1.0.0',
+          'entry': 'main.lua',
+        }),
+      });
+      expect(
+        () => store.inspectZipBytes(traversalZip),
+        throwsA(
+          isA<PluginImportException>().having(
+            (e) => e.error,
+            'error',
+            PluginImportError.unsafePath,
+          ),
+        ),
+      );
+
+      final noManifestZip = _buildZip({'main.lua': 'return 1'});
+      expect(
+        () => store.inspectZipBytes(noManifestZip),
+        throwsA(
+          isA<PluginImportException>().having(
+            (e) => e.error,
+            'error',
+            PluginImportError.missingManifest,
+          ),
+        ),
+      );
+
+      final noEntryZip = _buildZip({
+        'manifest.json': jsonEncode({
+          'schema_version': 1,
+          'id': 'org.test.missing',
+          'name': 'Missing',
+          'version': '1.0.0',
+          'entry': 'main.lua',
+        }),
+      });
+      expect(
+        () => store.inspectZipBytes(noEntryZip),
+        throwsA(
+          isA<PluginImportException>().having(
+            (e) => e.error,
+            'error',
+            PluginImportError.missingEntryScript,
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'seeds bundled entry_sound plugin and migrates legacy Entry Sound prefs + WAV',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'entry_sound_enabled': false,
+        'entry_sound_local_echo': false,
+        'entry_sound_name': 'airhorn.wav',
+      });
+      final legacyDir = Directory('${docsDir.path}/entry_sounds')
+        ..createSync(recursive: true);
+      File('${legacyDir.path}/default.wav').writeAsBytesSync([9, 8, 7, 6]);
+
+      await store.seedBundledPlugins();
+
+      final list = await store.listInstalled();
+      expect(list.length, 1);
+      expect(list.single.manifest.id, 'nek0.entry_sound');
+      expect(list.single.bundled, isTrue);
+
+      final prefs = await SharedPreferences.getInstance();
+      final cfg = PluginPackageStore.loadConfigSync(prefs, 'nek0.entry_sound');
+      expect(cfg['sound_file'], 'data/sound_file.wav');
+      expect(cfg['sound_file_name'], 'airhorn.wav');
+      expect(cfg['local_echo'], isFalse);
+      expect(
+        File('${list.single.dirPath}/data/sound_file.wav').readAsBytesSync(),
+        [9, 8, 7, 6],
+      );
+      expect(
+        prefs.getStringList(PluginPackageStore.enabledIdsKey),
+        isNot(contains('nek0.entry_sound')),
+      );
+
+      // Uninstalling bundled plugin prevents automatic re-seeding unless forced.
+      await store.uninstall('nek0.entry_sound');
+      await store.seedBundledPlugins();
+      expect(await store.listInstalled(), isEmpty);
+
+      await store.seedBundledPlugins(force: true);
+      expect(
+        (await store.listInstalled()).single.manifest.id,
+        'nek0.entry_sound',
+      );
+    },
+  );
+}

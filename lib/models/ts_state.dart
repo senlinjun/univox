@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File, Platform;
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +10,6 @@ import '../models/app_locale.dart';
 import '../models/channel.dart';
 import '../models/client.dart';
 import '../models/chat_message.dart';
-import '../models/entry_sound_settings.dart';
 import '../models/notification_settings.dart';
 import '../models/perm.dart';
 import '../models/recording_settings.dart';
@@ -18,15 +17,14 @@ import '../models/roster_parser.dart';
 import '../models/server.dart';
 import '../models/vad_settings.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../plugins/plugin_manager.dart';
 import '../services/ts_ffi.dart';
 import '../services/audio_service.dart';
 import '../services/avatar_cache.dart';
-import '../services/entry_sound_service.dart';
 import '../services/foreground_service.dart';
 import '../services/ft_service.dart';
 import '../services/recording_service.dart';
 import '../services/rtmp_service.dart';
-import '../services/sfx_service.dart';
 
 // ─── Immutable State ────────────────────────────────────────────────
 
@@ -113,6 +111,9 @@ class TsConnectionState {
   /// Active backend protocol reported on `connected` (`ts3` or `univox`).
   final ServerProtocol activeProtocol;
 
+  /// Transient snackbar/toast message posted by a plugin via `nek0.toast()`.
+  final String? pluginToastMessage;
+
   bool get isUnivox => activeProtocol == ServerProtocol.univox;
   bool get isTs3 => activeProtocol == ServerProtocol.ts3;
 
@@ -149,6 +150,7 @@ class TsConnectionState {
     this.micRms = 0.0,
     this.micError,
     this.activeProtocol = ServerProtocol.ts3,
+    this.pluginToastMessage,
   });
 
   TsConnectionState copyWith({
@@ -184,6 +186,7 @@ class TsConnectionState {
     double? micRms,
     Object? micError = _sentinel,
     ServerProtocol? activeProtocol,
+    Object? pluginToastMessage = _sentinel,
   }) => TsConnectionState(
     connected: connected ?? this.connected,
     connecting: connecting ?? this.connecting,
@@ -223,6 +226,9 @@ class TsConnectionState {
     micRms: micRms ?? this.micRms,
     micError: micError == _sentinel ? this.micError : micError as String?,
     activeProtocol: activeProtocol ?? this.activeProtocol,
+    pluginToastMessage: pluginToastMessage == _sentinel
+        ? this.pluginToastMessage
+        : pluginToastMessage as String?,
   );
 }
 
@@ -580,37 +586,6 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     }
   }
 
-  /// Fires the user's entry sound ~1s after connect (once the channel join
-  /// has settled): the Rust core broadcasts it into the current channel as
-  /// paced voice packets and echoes it locally. A disconnect before the
-  /// timer fires (or a file that vanished) skips the play silently — the
-  /// sound is a nicety, never worth an error surface.
-  void _scheduleEntrySound() {
-    final settings = ref.read(entrySoundSettingsProvider);
-    if (!settings.enabled ||
-        settings.soundName == null ||
-        settings.soundName!.isEmpty) {
-      return;
-    }
-    Timer(const Duration(seconds: 1), () async {
-      if (!state.connected) return;
-      try {
-        final path = await EntrySoundService.soundPath();
-        if (path == null) return;
-        final bytes = await File(path).readAsBytes();
-        final rc = SfxService.playEntrySound(
-          bytes,
-          localEcho: settings.playLocally,
-        );
-        if (rc != 0) {
-          debugPrint('entry sound not played: rc=$rc');
-        }
-      } catch (e) {
-        debugPrint('entry sound failed: $e');
-      }
-    });
-  }
-
   void _handleEvent(Map<String, dynamic> event) {
     final type = event['type'] as String;
     debugPrint('TS: event $type');
@@ -718,8 +693,6 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         // Pull our own directly-assigned permissions (clientpermlist answer
         // is requested by the Rust side on connect; read it back now).
         refreshOwnPerms();
-        // Entertainment: broadcast the user's entry sound into the channel.
-        _scheduleEntrySound();
         // The server's preset text (welcome message / host message) as a
         // system line in the server conversation.
         final preset = systemMessageText(
@@ -990,6 +963,22 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
           }
         }
         break;
+
+      case 'plugin_host_call':
+      case 'plugin_fault':
+        ref
+            .read(pluginManagerProvider.notifier)
+            .handleRustPluginEvent(
+              event,
+              onSystemMessage: appendSystemMessage,
+              onNotify: (title, body) {
+                ForegroundService.notify(title: title, body: body);
+              },
+              onToast: (msg) {
+                state = state.copyWith(pluginToastMessage: msg);
+              },
+            );
+        break;
     }
   }
 
@@ -1014,6 +1003,14 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     if (allowed) {
       ForegroundService.notify(title: state.serverName, body: text);
     }
+  }
+
+  void appendSystemMessage(String conversationId, String text) {
+    _appendSystemMessage(conversationId, text);
+  }
+
+  void clearPluginToast() {
+    state = state.copyWith(pluginToastMessage: null);
   }
 
   /// Appends a system (event-driven) chat line. Opens the conversation tab

@@ -671,5 +671,74 @@
   "serverProtocol": "Server protocol",
   "protocolAuto": "Auto",
   "protocolTs3": "TeamSpeak 3",
-  "protocolUnivox": "Univox"
+  "protocolUnivox": "Univox",
+  "pluginsTitle": "Plugins",
+  "pluginsManage": "Manage plugins",
+  "pluginsCountSummary": "{enabled} enabled · {total} installed",
+  "@pluginsCountSummary": {
+    "placeholders": {
+      "enabled": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "pluginsImport": "Import plugin (.zip)",
+  "pluginsRestoreBundled": "Restore bundled plugins",
+  "pluginsRestored": "Bundled plugins restored",
+  "pluginsEmpty": "No plugins installed",
+  "pluginsEmptyHint": "Import a .zip plugin package to extend NEk0.",
+  "pluginBundledBadge": "Bundled",
+  "pluginActiveStatus": "Running",
+  "pluginDisabledStatus": "Disabled",
+  "pluginFaultStatus": "Error",
+  "pluginProtocolAll": "All protocols",
+  "pluginProtocolRestricted": "Protocols: {protocols}",
+  "@pluginProtocolRestricted": {
+    "placeholders": {
+      "protocols": { "type": "String" }
+    }
+  },
+  "pluginPermissionsTitle": "Permissions",
+  "pluginElevatedBadge": "Elevated",
+  "pluginSettingsTitle": "Settings",
+  "pluginLogsTitle": "Logs",
+  "pluginLogsEmpty": "No log entries yet",
+  "pluginLogsRefresh": "Refresh",
+  "pluginLogsClear": "Clear",
+  "pluginUninstall": "Uninstall plugin",
+  "pluginUninstallConfirm": "Uninstall \"{name}\" and delete its private data?",
+  "@pluginUninstallConfirm": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "pluginImportTitle": "Install plugin?",
+  "pluginImportConfirm": "Install",
+  "pluginImportSuccess": "Installed \"{name}\"",
+  "@pluginImportSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "pluginImportInvalid": "Invalid plugin package: {error}",
+  "@pluginImportInvalid": {
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "pluginFileNotSelected": "No file selected",
+  "pluginFilePick": "Choose file",
+  "pluginFilePreview": "Preview",
+  "pluginFileClear": "Clear",
+  "pluginFileInvalid": "Unsupported audio file (use 16-bit or float32 WAV)",
+  "pluginActionsTitle": "Plugin actions",
+  "pluginSlashCommandsHint": "Commands",
+  "pluginPermEventsRead": "Read server, channel, member, and chat events",
+  "pluginPermChatSend": "Send channel, server, and private messages",
+  "pluginPermCommands": "Register chat /commands",
+  "pluginPermModeration": "Poke, move, or kick members",
+  "pluginPermNotifications": "Show system notifications and toasts",
+  "pluginPermAudioSfx": "Play local WAV sound effects",
+  "pluginPermAudioInject": "Broadcast WAV audio clips into voice channels",
+  "pluginPermAudioDsp": "Process live microphone and playback audio streams",
+  "pluginPermStorage": "Store private files inside the plugin directory"
 }

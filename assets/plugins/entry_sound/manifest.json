@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "nek0.entry_sound",
+  "name": "Entry Sound",
+  "version": "1.0.0",
+  "author": "NEk0",
+  "description": "Broadcast a custom WAV clip into your channel right after connecting to a server.",
+  "entry": "main.lua",
+  "protocols": ["*"],
+  "permissions": [
+    "events.read",
+    "audio.inject",
+    "audio.sfx",
+    "storage"
+  ],
+  "settings": [
+    {
+      "key": "sound_file",
+      "type": "file",
+      "label": "Sound file (WAV)",
+      "description": "Pick a WAV clip stored privately for this plugin.",
+      "extensions": ["wav"],
+      "preview_audio": true,
+      "default": ""
+    },
+    {
+      "key": "local_echo",
+      "type": "bool",
+      "label": "Play locally too",
+      "description": "Hear the sound locally while broadcasting it into the channel.",
+      "default": true
+    },
+    {
+      "key": "delay_ms",
+      "type": "slider",
+      "label": "Delay after connect (ms)",
+      "min": 0,
+      "max": 5000,
+      "step": 100,
+      "default": 1000
+    },
+    {
+      "key": "gain",
+      "type": "slider",
+      "label": "Volume",
+      "min": 0.1,
+      "max": 2.0,
+      "step": 0.05,
+      "default": 1.0
+    }
+  ]
+}

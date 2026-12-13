@@ -349,6 +349,62 @@ typedef _ServerPermRevokeDart = int Function(int, Pointer<Utf8>, Pointer<Utf8>);
 typedef _GetOwnPermsNative = Pointer<Utf8> Function();
 typedef _GetOwnPermsDart = Pointer<Utf8> Function();
 
+// ─── Plugins & generalized audio injection/SFX ──────────────────────
+
+// ts_audio_play_local_wav(data: *const u8, len: usize, gain: f32) -> i32
+typedef _AudioPlayLocalWavNative =
+    Int32 Function(Pointer<Uint8>, IntPtr, Float);
+typedef _AudioPlayLocalWavDart = int Function(Pointer<Uint8>, int, double);
+
+// ts_audio_stop_inject() -> u8
+typedef _AudioStopInjectNative = Uint8 Function();
+typedef _AudioStopInjectDart = int Function();
+
+// ts_plugin_load(id, version, dir_path, entry_rel, permissions_json,
+//                protocols_json, config_json) -> *mut c_char (JSON)
+typedef _PluginLoadNative =
+    Pointer<Utf8> Function(
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+    );
+typedef _PluginLoadDart =
+    Pointer<Utf8> Function(
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+    );
+
+// ts_plugin_unload(id) -> u8
+typedef _PluginUnloadNative = Uint8 Function(Pointer<Utf8>);
+typedef _PluginUnloadDart = int Function(Pointer<Utf8>);
+
+// ts_plugin_set_config(id, config_json) -> u8
+typedef _PluginSetConfigNative = Uint8 Function(Pointer<Utf8>, Pointer<Utf8>);
+typedef _PluginSetConfigDart = int Function(Pointer<Utf8>, Pointer<Utf8>);
+
+// ts_plugin_invoke(id, hook, payload_json) -> *mut c_char (JSON)
+typedef _PluginInvokeNative =
+    Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _PluginInvokeDart =
+    Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+
+// ts_plugin_get_logs(id) -> *mut c_char (JSON array)
+typedef _PluginGetLogsNative = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _PluginGetLogsDart = Pointer<Utf8> Function(Pointer<Utf8>);
+
+// ts_plugin_clear_logs(id)
+typedef _PluginClearLogsNative = Void Function(Pointer<Utf8>);
+typedef _PluginClearLogsDart = void Function(Pointer<Utf8>);
+
 // ts_rtmp_get_streams() -> *char (JSON array of TsRtmpStream)
 typedef _RtmpGetStreamsNative = Pointer<Utf8> Function();
 typedef _RtmpGetStreamsDart = Pointer<Utf8> Function();
@@ -672,6 +728,33 @@ final _rtmpStop = _lib.lookupFunction<_RtmpStopNative, _RtmpStopDart>(
 final _rtmpGetPushStatus = _lib
     .lookupFunction<_RtmpGetPushStatusNative, _RtmpGetPushStatusDart>(
       'ts_rtmp_get_push_status',
+    );
+final _audioPlayLocalWav = _lib
+    .lookupFunction<_AudioPlayLocalWavNative, _AudioPlayLocalWavDart>(
+      'ts_audio_play_local_wav',
+    );
+final _audioStopInject = _lib
+    .lookupFunction<_AudioStopInjectNative, _AudioStopInjectDart>(
+      'ts_audio_stop_inject',
+    );
+final _pluginLoad = _lib.lookupFunction<_PluginLoadNative, _PluginLoadDart>(
+  'ts_plugin_load',
+);
+final _pluginUnload = _lib
+    .lookupFunction<_PluginUnloadNative, _PluginUnloadDart>('ts_plugin_unload');
+final _pluginSetConfig = _lib
+    .lookupFunction<_PluginSetConfigNative, _PluginSetConfigDart>(
+      'ts_plugin_set_config',
+    );
+final _pluginInvoke = _lib
+    .lookupFunction<_PluginInvokeNative, _PluginInvokeDart>('ts_plugin_invoke');
+final _pluginGetLogs = _lib
+    .lookupFunction<_PluginGetLogsNative, _PluginGetLogsDart>(
+      'ts_plugin_get_logs',
+    );
+final _pluginClearLogs = _lib
+    .lookupFunction<_PluginClearLogsNative, _PluginClearLogsDart>(
+      'ts_plugin_clear_logs',
     );
 
 // ─── Helper ─────────────────────────────────────────────────────────
@@ -1598,6 +1681,98 @@ class TsNative {
   /// Snapshot of local RTMP video push status (JSON).
   static String rtmpGetPushStatus() {
     return _ptrToString(_rtmpGetPushStatus());
+  }
+
+  // ─── Plugins & generalized audio ───────────────────────────────────
+
+  static int audioPlayLocalWav(Pointer<Uint8> data, int len, double gain) {
+    return _audioPlayLocalWav(data, len, gain);
+  }
+
+  static bool audioStopInject() {
+    return _audioStopInject() != 0;
+  }
+
+  static String pluginLoad({
+    required String id,
+    required String version,
+    required String dirPath,
+    required String entryRel,
+    required String permissionsJson,
+    required String protocolsJson,
+    required String configJson,
+  }) {
+    final pId = _strToPtr(id);
+    final pVer = _strToPtr(version);
+    final pDir = _strToPtr(dirPath);
+    final pEntry = _strToPtr(entryRel);
+    final pPerms = _strToPtr(permissionsJson);
+    final pProtos = _strToPtr(protocolsJson);
+    final pCfg = _strToPtr(configJson);
+    try {
+      return _ptrToString(
+        _pluginLoad(pId, pVer, pDir, pEntry, pPerms, pProtos, pCfg),
+      );
+    } finally {
+      malloc.free(pId);
+      malloc.free(pVer);
+      malloc.free(pDir);
+      malloc.free(pEntry);
+      malloc.free(pPerms);
+      malloc.free(pProtos);
+      malloc.free(pCfg);
+    }
+  }
+
+  static bool pluginUnload(String id) {
+    final pId = _strToPtr(id);
+    try {
+      return _pluginUnload(pId) != 0;
+    } finally {
+      malloc.free(pId);
+    }
+  }
+
+  static bool pluginSetConfig(String id, String configJson) {
+    final pId = _strToPtr(id);
+    final pCfg = _strToPtr(configJson);
+    try {
+      return _pluginSetConfig(pId, pCfg) != 0;
+    } finally {
+      malloc.free(pId);
+      malloc.free(pCfg);
+    }
+  }
+
+  static String pluginInvoke(String id, String hook, String payloadJson) {
+    final pId = _strToPtr(id);
+    final pHook = _strToPtr(hook);
+    final pPayload = _strToPtr(payloadJson);
+    try {
+      return _ptrToString(_pluginInvoke(pId, pHook, pPayload));
+    } finally {
+      malloc.free(pId);
+      malloc.free(pHook);
+      malloc.free(pPayload);
+    }
+  }
+
+  static String pluginGetLogs(String id) {
+    final pId = _strToPtr(id);
+    try {
+      return _ptrToString(_pluginGetLogs(pId));
+    } finally {
+      malloc.free(pId);
+    }
+  }
+
+  static void pluginClearLogs(String id) {
+    final pId = _strToPtr(id);
+    try {
+      _pluginClearLogs(pId);
+    } finally {
+      malloc.free(pId);
+    }
   }
 }
 

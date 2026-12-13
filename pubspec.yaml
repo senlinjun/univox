@@ -85,6 +85,8 @@ flutter:
     # files; the .png is used on Linux).
     - assets/tray_icon.ico
     - assets/tray_icon.png
+    - assets/plugins/entry_sound/manifest.json
+    - assets/plugins/entry_sound/main.lua
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

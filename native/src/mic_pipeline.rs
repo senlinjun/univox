@@ -13,6 +13,7 @@
 //! through `ts_get_vad_status`, on every platform.
 
 use crate::agc::{apply_gain_limit, Agc, AgcConfig};
+use crate::plugin::dsp::DspChainState;
 use crate::vad::{rms_to_db, Decision, NoiseFloor, RnnVad, Vad, VadConfig, VadMode, VadStatus, DB_FLOOR, FRAME};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -82,6 +83,8 @@ pub struct MicPipeline {
     pub seq: u16,
     /// Snapshot of the last processed frame, served by `ts_get_vad_status`.
     pub status: VadStatus,
+    /// Plugin real-time DSP chain applied post-VAD and pre-Opus encode.
+    pub dsp: DspChainState,
 }
 
 impl Default for MicPipeline {
@@ -116,6 +119,7 @@ impl MicPipeline {
             encoder: None,
             seq: 0,
             status,
+            dsp: DspChainState::new(),
         }
     }
 
@@ -303,7 +307,17 @@ impl MicPipeline {
         let mut enc_buf = [0u8; 4000];
         let encoder = self.encoder.as_mut().expect("checked above");
         for audio in &frames {
-            match encoder.encode(audio, FRAME, &mut enc_buf) {
+            let mut processed = *audio;
+            self.dsp.sync_and_process_mono(&mut processed);
+            crate::plugin::run_mic_pcm_hooks(&mut processed);
+            for s in &mut processed {
+                *s = if s.is_finite() {
+                    s.clamp(-0.99, 0.99)
+                } else {
+                    0.0
+                };
+            }
+            match encoder.encode(&processed, FRAME, &mut enc_buf) {
                 Ok(len) => {
                     packets.push((self.seq, enc_buf[..len].to_vec()));
                     self.seq = self.seq.wrapping_add(1);
@@ -480,5 +494,37 @@ mod tests {
         p2.session_stop();
         *MIC_DEVICE_KEY.lock() = String::new();
         AGC_MEMORY.lock().clear();
+    }
+
+    #[test]
+    fn mic_dsp_runs_post_vad_and_pre_opus() {
+        let _state = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        crate::plugin::dsp::clear_plugin_dsp("test.mic_pipe");
+
+        let mut p = pipeline_with(VadConfig {
+            mode: VadMode::Gate,
+            activation_db: -25.0,
+            ..VadConfig::default()
+        });
+        p.apply_patch(r#"{"agc_enabled":false}"#).unwrap();
+
+        // Install a large gain attenuation in Mic DSP (-48 dB).
+        // If DSP ran BEFORE VAD, the -9 dBFS sine would drop to -57 dBFS and fail to open the gate.
+        // Because DSP runs POST-VAD / PRE-Opus, the gate still opens and encodes.
+        crate::plugin::dsp::set_plugin_dsp(
+            "test.mic_pipe",
+            crate::plugin::dsp::DspTarget::Mic,
+            vec![crate::plugin::dsp::DspNodeConfig::Gain { db: -48.0 }],
+        );
+
+        for t in 0..3 {
+            p.push_samples(&sine_frame(440.0, t, 0.5));
+            let burst = p.next_burst().unwrap();
+            if t == 2 {
+                assert!(!burst.packets.is_empty(), "VAD must still open on pre-DSP speech");
+            }
+        }
+        assert!(p.status.speaking);
+        crate::plugin::dsp::clear_plugin_dsp("test.mic_pipe");
     }
 }

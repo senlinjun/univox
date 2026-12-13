@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/channel.dart';
 import '../models/rtmp_stream.dart';
+import '../plugins/plugin_manager.dart';
+import '../plugins/ui/plugin_icon_resolver.dart';
 
 /// Result values the sheet pops with so the caller can react after close.
 const channelMenuJoin = 'join';
@@ -39,6 +41,7 @@ Future<String?> showChannelMenu(
   RtmpStreamInfo? activeStream,
   bool canStopStream = false,
   bool showRtmpActions = false,
+  List<ResolvedPluginAction> pluginActions = const [],
 }) async {
   final al = AppLocalizations.of(context);
   return showModalBottomSheet<String>(
@@ -227,6 +230,24 @@ Future<String?> showChannelMenu(
                 ),
                 onTap: () => Navigator.of(ctx).pop(channelMenuDelete),
               ),
+            if (pluginActions.isNotEmpty) ...[
+              const Divider(height: 1, color: Color(0xFF2A2A4A)),
+              for (final item in pluginActions)
+                ListTile(
+                  leading: Icon(
+                    resolvePluginIcon(item.action.icon),
+                    size: 22,
+                    color: Colors.blueAccent,
+                  ),
+                  title: Text(
+                    item.action.label,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                  onTap: () => Navigator.of(
+                    ctx,
+                  ).pop('plugin:${item.pluginId}:${item.action.id}'),
+                ),
+            ],
             const SizedBox(height: 8),
           ],
         ),

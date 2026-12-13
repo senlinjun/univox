@@ -874,6 +874,7 @@ async fn do_connect_univox(
         let mut state = STATE.lock();
         state.connecting = false;
         state.connected = true;
+        state.active_protocol = "univox".to_string();
         state.server_name = server.name.clone();
         state.own_client_id = own_id;
         state.self_input_muted = false;
@@ -882,7 +883,7 @@ async fn do_connect_univox(
         state.channels = channels;
         state.clients = clients;
         state.rtmp_streams = initial_streams.clone();
-        state.pending_events.push_back(TsEvent::Connected {
+        state.push_event(TsEvent::Connected {
             server_name: server.name.clone(),
             client_id: own_id,
             ask_for_privilegekey: false,
@@ -892,7 +893,7 @@ async fn do_connect_univox(
             protocol: "univox".to_string(),
         });
         if !initial_streams.is_empty() {
-            state.pending_events.push_back(TsEvent::RtmpStreamsUpdated {});
+            state.push_event(TsEvent::RtmpStreamsUpdated {});
         }
     }
 
@@ -931,9 +932,10 @@ async fn do_connect_univox(
                     s.connected = false;
                     s.disconnect_requested = false;
                     s.rtmp_streams.clear();
-                    s.pending_events.push_back(TsEvent::Disconnected {
+                    s.push_event(TsEvent::Disconnected {
                         reason: format!("Internal error: {}", msg),
                     });
+                    s.active_protocol.clear();
                     drop(s);
                     schedule_sfx_teardown(SFX_CONNECTION_LOST);
                     *COMMAND_TX.lock() = None;
@@ -1313,10 +1315,12 @@ pub(crate) const SFX_NEUTRAL_RECORDING_STARTED: u8 = 35;
 #[allow(dead_code)]
 pub(crate) const SFX_NEUTRAL_RECORDING_STOPPED: u8 = 36;
 pub(crate) const SFX_NEUTRAL_RECORDING_ACTIVE: u8 = 37;
-/// The user-configurable entry sound (Command::PlayEntrySound local echo /
+/// The user-configurable entry sound (Command::InjectAudio local echo /
 /// settings-page preview). No builtin — the slot starts empty and is filled
 /// right before playback.
 pub(crate) const SFX_ENTRY_SOUND: u8 = 38;
+/// Dynamic local WAV sample slot for plugins (`SFX_PLUGIN_SAMPLE`).
+pub(crate) const SFX_PLUGIN_LOCAL: u8 = 39;
 
 /// One parallel SFX playback slot owned by the cpal callback closure.
 /// `kind` is the SFX request id (1..=38, see the consts above);
@@ -1410,7 +1414,11 @@ impl OutRing {
 /// buffers schedule packets against it (`base_slot` plus the speaker's
 /// adaptive playout lead), so generation must be driven strictly on demand as
 /// the output pass drains the ring — never ahead of real time.
-fn gen_output_mix_frame(ring: &mut OutRing, sfx_slots: &mut [SfxSlot; 2]) {
+fn gen_output_mix_frame(
+    ring: &mut OutRing,
+    sfx_slots: &mut [SfxSlot; 2],
+    out_dsp: &mut crate::plugin::dsp::DspChainState,
+) {
     let slot = PLAYED_SAMPLES.load(Ordering::Relaxed) / FRAME_SIZE;
     let mut mix_l = [0.0f32; FRAME_SIZE as usize];
     let mut mix_r = [0.0f32; FRAME_SIZE as usize];
@@ -1492,6 +1500,9 @@ fn gen_output_mix_frame(ring: &mut OutRing, sfx_slots: &mut [SfxSlot; 2]) {
         mix_r[i] = (mix_r[i] * atten).clamp(-32768.0, 32767.0) / 32768.0;
     }
 
+    // Phase B.5: plugin Tier-1 real-time playback DSP (lock-free ArcSwap + AtomicU64).
+    out_dsp.sync_and_process_stereo(&mut mix_l, &mut mix_r);
+
     // Phase C: channel-event SFX — start queued requests in the two parallel
     // slots and mix them on top of the (already attenuated) voice at fixed
     // 0.5 gain. Samples are mono and play centered on both channels.
@@ -1519,13 +1530,22 @@ fn gen_output_mix_frame(ring: &mut OutRing, sfx_slots: &mut [SfxSlot; 2]) {
         // while every slot is idle).
         if sfx_slots.iter().any(|s| s.kind != 0) {
             let samples = crate::SFX_SAMPLES.load();
+            let plugin_sample = crate::SFX_PLUGIN_SAMPLE.load();
+            let plugin_gain = f32::from_bits(crate::SFX_PLUGIN_GAIN.load(Ordering::Relaxed));
             for sfx in sfx_slots.iter_mut() {
                 if sfx.kind == 0 {
                     continue;
                 }
-                let src: &[f32] = match &samples[(sfx.kind - 1) as usize] {
-                    Some(s) => s.as_slice(),
-                    None => &[],
+                let (src, gain_scale): (&[f32], f32) = if sfx.kind == SFX_PLUGIN_LOCAL {
+                    match plugin_sample.as_ref() {
+                        Some(s) => (s.as_slice(), 0.5 * plugin_gain),
+                        None => (&[], 0.5),
+                    }
+                } else {
+                    match samples.get((sfx.kind - 1) as usize).and_then(|o| o.as_ref()) {
+                        Some(s) => (s.as_slice(), 0.5),
+                        None => (&[], 0.5),
+                    }
                 };
                 if sfx.pos >= src.len() {
                     // Empty/consumed sample: request done.
@@ -1534,7 +1554,7 @@ fn gen_output_mix_frame(ring: &mut OutRing, sfx_slots: &mut [SfxSlot; 2]) {
                 }
                 let mut i = 0usize;
                 while i < FRAME_SIZE as usize && sfx.pos + i < src.len() {
-                    let s = src[sfx.pos + i] * 0.5;
+                    let s = src[sfx.pos + i] * gain_scale;
                     mix_l[i] += s;
                     mix_r[i] += s;
                     i += 1;
@@ -1546,13 +1566,19 @@ fn gen_output_mix_frame(ring: &mut OutRing, sfx_slots: &mut [SfxSlot; 2]) {
             }
         }
     }
-    // Final clamp after SFX mixing (voice was already clamped in Phase B).
+    // Final clamp after SFX mixing + publish RMS for plugin meters.
+    let mut sum_l = 0.0_f32;
+    let mut sum_r = 0.0_f32;
     for s in &mut mix_l {
         *s = s.clamp(-1.0, 1.0);
+        sum_l += *s * *s;
     }
     for s in &mut mix_r {
         *s = s.clamp(-1.0, 1.0);
+        sum_r += *s * *s;
     }
+    let inv_n = 1.0 / FRAME_SIZE as f32;
+    crate::plugin::dsp::publish_playback_rms((sum_l * inv_n).sqrt(), (sum_r * inv_n).sqrt());
 
     for i in 0..FRAME_SIZE as usize {
         ring.push([mix_l[i], mix_r[i]]);
@@ -1865,6 +1891,7 @@ fn try_start_output(device: cpal::Device) -> bool {
             {
                 let ring = std::cell::RefCell::new(OutRing::new());
                 let sfx_slots = std::cell::RefCell::new([SfxSlot::default(); 2]);
+                let out_dsp = std::cell::RefCell::new(crate::plugin::dsp::DspChainState::new());
                 // Linear-resampler state carried across callbacks: frac is the
                 // position between s0 (last consumed 48k mix position) and s1
                 // (the next ring position). s1 = None until the first callback.
@@ -1887,6 +1914,7 @@ fn try_start_output(device: cpal::Device) -> bool {
 
                     let mut ring = ring.borrow_mut();
                     let mut sfx = sfx_slots.borrow_mut();
+                    let mut out_dsp = out_dsp.borrow_mut();
 
                     let n_out = data.len() / channels;
                     // Clock compression: while every active speaker has audio
@@ -1905,7 +1933,7 @@ fn try_start_output(device: cpal::Device) -> bool {
                     if s1.is_none() {
                         // First callback: seed the interpolation pair.
                         while ring.len < 2 {
-                            gen_output_mix_frame(&mut ring, &mut sfx);
+                            gen_output_mix_frame(&mut ring, &mut sfx, &mut out_dsp);
                         }
                         s0 = ring.pop();
                         s1 = Some(ring.pop());
@@ -1926,7 +1954,7 @@ fn try_start_output(device: cpal::Device) -> bool {
                             frac -= 1.0;
                             s0 = s1v;
                             if ring.len == 0 {
-                                gen_output_mix_frame(&mut ring, &mut sfx);
+                                gen_output_mix_frame(&mut ring, &mut sfx, &mut out_dsp);
                             }
                             s1 = Some(ring.pop());
                         }
@@ -2135,6 +2163,7 @@ pub(crate) fn teardown_output_state() {
     MIN_SURPLUS_FRAMES.store(0, Ordering::Relaxed);
     // A stale pacing task cannot keep the mic suppressed across a
     // reconnect; its generation check stops the sends instead.
+    crate::AUDIO_INJECT_GEN.fetch_add(1, Ordering::SeqCst);
     ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
 }
 
@@ -2443,7 +2472,7 @@ fn refresh_roster(book: &univox_core::Book, generation: u64) {
     let ch_changed = apply_channel_snapshot(&mut state.channels, ch);
     let cl_changed = apply_snapshot(&mut state.clients, cl);
     if ch_changed || cl_changed {
-        state.pending_events.push_back(TsEvent::ChannelsUpdated {});
+        state.push_event(TsEvent::ChannelsUpdated {});
     }
 }
 
@@ -2487,7 +2516,7 @@ async fn handle_univox_event(
             let inbound = armed && author != own_client;
             match message.target {
                 Some(MessageTarget::Poke(_)) => {
-                    STATE.lock().pending_events.push_back(TsEvent::Poke {
+                    STATE.lock().push_event(TsEvent::Poke {
                         from_client: name.clone(),
                         from_client_id: author as u32,
                         message: message.content.clone(),
@@ -2499,8 +2528,7 @@ async fn handle_univox_event(
                 Some(MessageTarget::Server) => {
                     STATE
                         .lock()
-                        .pending_events
-                        .push_back(TsEvent::TextMessage {
+                        .push_event(TsEvent::TextMessage {
                             from_client: name.clone(),
                             from_client_id: author as u32,
                             to_client_id: 0,
@@ -2514,8 +2542,7 @@ async fn handle_univox_event(
                 Some(MessageTarget::Direct(tid)) => {
                     STATE
                         .lock()
-                        .pending_events
-                        .push_back(TsEvent::TextMessage {
+                        .push_event(TsEvent::TextMessage {
                             from_client: name.clone(),
                             from_client_id: author as u32,
                             to_client_id: tid.as_u64().unwrap_or(0) as u32,
@@ -2532,8 +2559,7 @@ async fn handle_univox_event(
                     }
                     STATE
                         .lock()
-                        .pending_events
-                        .push_back(TsEvent::TextMessage {
+                        .push_event(TsEvent::TextMessage {
                             from_client: name.clone(),
                             from_client_id: author as u32,
                             to_client_id: 0,
@@ -2569,8 +2595,7 @@ async fn handle_univox_event(
                     if !recent.chat_dedupe(mid) {
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientEnterChannel {
+                            .push_event(TsEvent::ClientEnterChannel {
                                 client_id: mid as u32,
                                 nickname: member.nickname.clone(),
                                 reason: r,
@@ -2611,8 +2636,7 @@ async fn handle_univox_event(
                         let invoker = invoker_name(&book, &reason);
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientLeaveChannel {
+                            .push_event(TsEvent::ClientLeaveChannel {
                                 client_id: mid as u32,
                                 nickname: nickname.clone(),
                                 kind,
@@ -2694,8 +2718,7 @@ async fn handle_univox_event(
                 let inv = invoker_name_by_id(&book, invoker_id, kind);
                 STATE
                     .lock()
-                    .pending_events
-                    .push_back(TsEvent::SelfMoved {
+                    .push_event(TsEvent::SelfMoved {
                         to_channel_id: to_channel as u32,
                         to_channel_name: book_channel_name(&book, to_channel),
                         invoker: inv,
@@ -2741,8 +2764,7 @@ async fn handle_univox_event(
                         let inv = invoker_name_by_id(&book, invoker_id, kind);
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientLeaveChannel {
+                            .push_event(TsEvent::ClientLeaveChannel {
                                 client_id: mid as u32,
                                 nickname: nickname.clone(),
                                 kind,
@@ -2760,8 +2782,7 @@ async fn handle_univox_event(
                     if !recent.chat_dedupe(mid) {
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientEnterChannel {
+                            .push_event(TsEvent::ClientEnterChannel {
                                 client_id: mid as u32,
                                 nickname: nickname.clone(),
                                 reason,
@@ -2826,9 +2847,8 @@ async fn handle_univox_event(
             s.rtmp_streams
                 .retain(|x| x.channel_id != ts_stream.channel_id && x.stream_id != ts_stream.stream_id);
             s.rtmp_streams.push(ts_stream.clone());
-            s.pending_events
-                .push_back(TsEvent::RtmpStreamStarted { stream: ts_stream });
-            s.pending_events.push_back(TsEvent::RtmpStreamsUpdated {});
+            s.push_event(TsEvent::RtmpStreamStarted { stream: ts_stream });
+            s.push_event(TsEvent::RtmpStreamsUpdated {});
         }
         UxEvent::RtmpStreamStopped {
             channel,
@@ -2844,14 +2864,14 @@ async fn handle_univox_event(
             let mut s = STATE.lock();
             s.rtmp_streams
                 .retain(|x| x.channel_id != cid && x.stream_id != stream_id);
-            s.pending_events.push_back(TsEvent::RtmpStreamStopped {
+            s.push_event(TsEvent::RtmpStreamStopped {
                 channel_id: cid,
                 stream_id,
                 publisher_id: pub_id,
                 reason,
                 forced_by: forced,
             });
-            s.pending_events.push_back(TsEvent::RtmpStreamsUpdated {});
+            s.push_event(TsEvent::RtmpStreamsUpdated {});
         }
         UxEvent::Closed { reason } => {
             let current_gen = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
@@ -2862,9 +2882,10 @@ async fn handle_univox_event(
                     let mut s = STATE.lock();
                     s.connected = false;
                     s.rtmp_streams.clear();
-                    s.pending_events.push_back(TsEvent::Disconnected {
+                    s.push_event(TsEvent::Disconnected {
                         reason: disconnect_reason_text(&reason),
                     });
+                    s.active_protocol.clear();
                 }
                 if SFX_SUPPRESS_DISCONNECT.load(Ordering::Relaxed) {
                     SFX_SUPPRESS_DISCONNECT.store(false, Ordering::Relaxed);
@@ -2891,9 +2912,10 @@ fn finalize_passive_disconnect(generation: u64, reason: &str) {
     s.connected = false;
     s.disconnect_requested = false;
     s.rtmp_streams.clear();
-    s.pending_events.push_back(TsEvent::Disconnected {
+    s.push_event(TsEvent::Disconnected {
         reason: reason.to_string(),
     });
+    s.active_protocol.clear();
     drop(s);
     if SFX_SUPPRESS_DISCONNECT.load(Ordering::Relaxed) {
         SFX_SUPPRESS_DISCONNECT.store(false, Ordering::Relaxed);
@@ -2912,12 +2934,13 @@ async fn do_disconnect(session: &Arc<UnivoxSession>, generation: u64) {
     let current_gen = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
     if current_gen == generation {
         let mut s = STATE.lock();
-        s.pending_events.push_back(TsEvent::Disconnected {
+        s.push_event(TsEvent::Disconnected {
             reason: "User disconnected".into(),
         });
         s.connected = false;
         s.disconnect_requested = false;
         s.rtmp_streams.clear();
+        s.active_protocol.clear();
         drop(s);
         *COMMAND_TX.lock() = None;
     }
@@ -3558,21 +3581,36 @@ async fn handle_command(
                 }
             }
         }
-        Command::PlayEntrySound { data, echo } => {
+        Command::InjectAudio {
+            data,
+            echo,
+            gain,
+            interrupt,
+        } => {
+            if ENTRY_SOUND_PLAYING.load(Ordering::Relaxed) && !interrupt {
+                return false;
+            }
+            let inject_gen = crate::AUDIO_INJECT_GEN.fetch_add(1, Ordering::SeqCst) + 1;
             ENTRY_SOUND_PLAYING.store(true, Ordering::Relaxed);
+            let scaled: Vec<f32> = if (gain - 1.0).abs() > 1e-4 {
+                let g = gain.clamp(0.0, 2.0);
+                data.iter().map(|&s| (s * g).clamp(-1.0, 1.0)).collect()
+            } else {
+                data
+            };
             if echo {
                 let guard = crate::SFX_SAMPLES.load();
                 let mut next = (**guard).clone();
                 drop(guard);
-                next[(SFX_ENTRY_SOUND - 1) as usize] = Some(std::sync::Arc::new(data.clone()));
+                next[(SFX_ENTRY_SOUND - 1) as usize] = Some(std::sync::Arc::new(scaled.clone()));
                 crate::SFX_SAMPLES.store(std::sync::Arc::new(next));
                 if AUDIO_STREAM.lock().unwrap().0.is_none() {
                     restart_output_stream();
                 }
-                push_sfx(SFX_ENTRY_SOUND, "entry sound local echo");
+                push_sfx(SFX_ENTRY_SOUND, "audio inject local echo");
             }
             let sess_audio = Arc::clone(session);
-            let total_ms = data.len() as u64 * 1000 / 48_000;
+            let total_ms = scaled.len() as u64 * 1000 / 48_000;
             RUNTIME.spawn(async move {
                 match opus_rs::OpusEncoder::new(48000, 1, opus_rs::Application::Voip) {
                     Ok(mut encoder) => {
@@ -3581,24 +3619,32 @@ async fn handle_command(
                         let mut ticker = tokio::time::interval(Duration::from_millis(20));
                         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                         ticker.tick().await;
-                        for frame in entry_sound_frames(&data) {
-                            if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation {
+                        for frame in entry_sound_frames(&scaled) {
+                            if crate::CONNECTION_GENERATION.load(Ordering::SeqCst) != generation
+                                || crate::AUDIO_INJECT_GEN.load(Ordering::SeqCst) != inject_gen
+                            {
                                 break;
                             }
                             match encoder.encode(frame, crate::vad::FRAME, &mut enc_buf) {
                                 Ok(len) => {
                                     let _ = sess_audio.send_raw_voice(&enc_buf[..len]).await;
                                 }
-                                Err(e) => eprintln!("[entry] opus encode error: {}", e),
+                                Err(e) => eprintln!("[inject] opus encode error: {}", e),
                             }
                             ticker.tick().await;
                         }
                     }
-                    Err(e) => eprintln!("[entry] encoder error: {}", e),
+                    Err(e) => eprintln!("[inject] encoder error: {}", e),
                 }
-                ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
-                eprintln!("[entry] broadcast finished ({}ms)", total_ms);
+                if crate::AUDIO_INJECT_GEN.load(Ordering::SeqCst) == inject_gen {
+                    ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
+                }
+                eprintln!("[inject] broadcast finished ({}ms)", total_ms);
             });
+        }
+        Command::StopInjectAudio => {
+            crate::AUDIO_INJECT_GEN.fetch_add(1, Ordering::SeqCst);
+            ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
         }
     }
     false
@@ -3664,6 +3710,7 @@ pub extern "system" fn Java_com_senlinjun_nek0_KeepAliveService_tsDisconnect(
         let mut s = STATE.lock();
         s.connected = false;
         s.disconnect_requested = false;
+        s.active_protocol.clear();
     } else if STATE.lock().connected {
         // Zombie state: no live event loop and nothing in the stash (e.g. the
         // event loop panicked without running its teardown). Reset so the UI
@@ -3671,9 +3718,10 @@ pub extern "system" fn Java_com_senlinjun_nek0_KeepAliveService_tsDisconnect(
         let mut s = STATE.lock();
         s.connected = false;
         s.disconnect_requested = false;
-        s.pending_events.push_back(TsEvent::Disconnected {
+        s.push_event(TsEvent::Disconnected {
             reason: "User disconnected".into(),
         });
+        s.active_protocol.clear();
         drop(s);
         *COMMAND_TX.lock() = None;
         teardown_output_state();
@@ -3707,6 +3755,7 @@ pub extern "C" fn ts_disconnect() -> *mut c_char {
         let mut s = STATE.lock();
         s.connected = false;
         s.disconnect_requested = false;
+        s.active_protocol.clear();
         drop(s);
         recording::on_disconnect();
         AUDIO_STREAM.lock().unwrap().0 = None;
@@ -3728,9 +3777,10 @@ pub extern "C" fn ts_disconnect() -> *mut c_char {
         let mut s = STATE.lock();
         s.connected = false;
         s.disconnect_requested = false;
-        s.pending_events.push_back(TsEvent::Disconnected {
+        s.push_event(TsEvent::Disconnected {
             reason: "User disconnected".into(),
         });
+        s.active_protocol.clear();
         drop(s);
         *COMMAND_TX.lock() = None;
         teardown_output_state();
@@ -5832,9 +5882,11 @@ pub extern "C" fn ts_play_entry_sound(data: *const u8, len: usize, local_echo: u
     match tx.as_ref() {
         Some(tx) => {
             if tx
-                .send(Command::PlayEntrySound {
+                .send(Command::InjectAudio {
                     data: samples,
                     echo: local_echo != 0,
+                    gain: 1.0,
+                    interrupt: false,
                 })
                 .is_err()
             {
@@ -5897,6 +5949,130 @@ pub extern "C" fn ts_save_recording(window_ms: u32, mode: u8, dir: *const c_char
 pub extern "C" fn ts_discard_recording() -> u8 {
     recording::discard();
     1
+}
+
+// ─── Plugins & generalized audio injection/SFX ──────────────────────
+
+pub(crate) fn play_plugin_local_wav_pcm(samples: Vec<f32>, gain: f32) -> i32 {
+    let g = if gain.is_finite() {
+        gain.clamp(0.0, 2.0)
+    } else {
+        1.0
+    };
+    crate::SFX_PLUGIN_GAIN.store(g.to_bits(), Ordering::Relaxed);
+    crate::SFX_PLUGIN_SAMPLE.store(std::sync::Arc::new(Some(std::sync::Arc::new(samples))));
+    if AUDIO_STREAM.lock().unwrap().0.is_none() {
+        restart_output_stream();
+    }
+    crate::SFX_QUEUE.push(SFX_PLUGIN_LOCAL);
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn ts_audio_play_local_wav(data: *const u8, len: usize, gain: f32) -> i32 {
+    if data.is_null() || len == 0 {
+        return 3;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    let samples = match crate::parse_wav_pcm(bytes) {
+        Ok(s) => s,
+        Err(msg) => {
+            eprintln!("[sfx-plugin] decode rejected: {}", msg);
+            return if msg.contains("too long") || msg.contains("no audio data") {
+                3
+            } else {
+                2
+            };
+        }
+    };
+    play_plugin_local_wav_pcm(samples, gain)
+}
+
+#[no_mangle]
+pub extern "C" fn ts_audio_stop_inject() -> u8 {
+    crate::AUDIO_INJECT_GEN.fetch_add(1, Ordering::SeqCst);
+    ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
+    if let Some(tx) = COMMAND_TX.lock().as_ref() {
+        let _ = tx.send(Command::StopInjectAudio);
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn ts_plugin_load(
+    id: *const c_char,
+    version: *const c_char,
+    dir_path: *const c_char,
+    entry_rel: *const c_char,
+    permissions_json: *const c_char,
+    protocols_json: *const c_char,
+    config_json: *const c_char,
+) -> *mut c_char {
+    let id = unsafe { cstr_to_string(id) };
+    let version = unsafe { cstr_to_string(version) };
+    let dir_path = unsafe { cstr_to_string(dir_path) };
+    let entry_rel = unsafe { cstr_to_string(entry_rel) };
+    let permissions_json = unsafe { cstr_to_string(permissions_json) };
+    let protocols_json = unsafe { cstr_to_string(protocols_json) };
+    let config_json = unsafe { cstr_to_string(config_json) };
+
+    let res = match crate::plugin::load_plugin(
+        &id,
+        &version,
+        &dir_path,
+        &entry_rel,
+        &permissions_json,
+        &protocols_json,
+        &config_json,
+    ) {
+        Ok(()) => serde_json::json!({ "ok": true }),
+        Err(err) => {
+            crate::plugin::push_log(&id, "error", &err);
+            serde_json::json!({ "ok": false, "error": err })
+        }
+    };
+    to_c_str(res.to_string())
+}
+
+#[no_mangle]
+pub extern "C" fn ts_plugin_unload(id: *const c_char) -> u8 {
+    let id = unsafe { cstr_to_string(id) };
+    crate::plugin::unload_plugin(&id) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_plugin_set_config(id: *const c_char, config_json: *const c_char) -> u8 {
+    let id = unsafe { cstr_to_string(id) };
+    let config_json = unsafe { cstr_to_string(config_json) };
+    crate::plugin::set_config(&id, &config_json) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_plugin_invoke(
+    id: *const c_char,
+    hook: *const c_char,
+    payload_json: *const c_char,
+) -> *mut c_char {
+    let id = unsafe { cstr_to_string(id) };
+    let hook = unsafe { cstr_to_string(hook) };
+    let payload_json = unsafe { cstr_to_string(payload_json) };
+    let res = match crate::plugin::invoke_hook(&id, &hook, &payload_json) {
+        Ok(v) => v,
+        Err(err) => serde_json::json!({ "ok": false, "error": err }),
+    };
+    to_c_str(res.to_string())
+}
+
+#[no_mangle]
+pub extern "C" fn ts_plugin_get_logs(id: *const c_char) -> *mut c_char {
+    let id = unsafe { cstr_to_string(id) };
+    to_c_str(crate::plugin::get_logs_json(&id))
+}
+
+#[no_mangle]
+pub extern "C" fn ts_plugin_clear_logs(id: *const c_char) {
+    let id = unsafe { cstr_to_string(id) };
+    crate::plugin::clear_logs(&id);
 }
 
 #[cfg(test)]

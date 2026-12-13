@@ -7,6 +7,7 @@ class ConnectionBar extends StatelessWidget {
   final bool connected;
   final VoidCallback onDisconnect;
   final VoidCallback? onShowGuide;
+  final VoidCallback? onPlugins;
 
   const ConnectionBar({
     super.key,
@@ -14,6 +15,7 @@ class ConnectionBar extends StatelessWidget {
     required this.connected,
     required this.onDisconnect,
     this.onShowGuide,
+    this.onPlugins,
   });
 
   @override
@@ -44,6 +46,20 @@ class ConnectionBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          if (onPlugins != null) ...[
+            IconButton(
+              icon: const Icon(
+                Icons.extension_outlined,
+                color: Colors.white70,
+                size: 18,
+              ),
+              onPressed: onPlugins,
+              tooltip: AppLocalizations.of(context).pluginsTitle,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+            ),
+            const SizedBox(width: 12),
+          ],
           if (onShowGuide != null)
             IconButton(
               icon: const Icon(

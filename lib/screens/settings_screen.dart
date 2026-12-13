@@ -10,14 +10,15 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/app_locale.dart';
 import '../models/background_settings.dart';
-import '../models/entry_sound_settings.dart';
 import '../models/notification_settings.dart';
 import '../models/recording_settings.dart';
 import '../models/ts_state.dart';
 import '../models/window_settings.dart';
+import '../plugins/plugin_manager.dart';
+import '../plugins/ui/plugin_detail_screen.dart';
+import '../plugins/ui/plugin_manager_screen.dart';
 import '../services/audio_service.dart';
 import '../services/background_service.dart';
-import '../services/entry_sound_service.dart';
 import '../services/foreground_service.dart';
 import '../services/mic_error.dart';
 import '../services/ota_service.dart';
@@ -506,17 +507,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// Entry sound: the entertainment broadcast played automatically when a
-  /// connection is established — global enable + local echo toggles and one
-  /// picked WAV (see EntrySoundService).
-  Widget _buildEntrySoundSection(BuildContext context) {
+  /// Plugins section: shows enabled/installed plugin count, opens the
+  /// Plugin Manager, and provides quick links to enabled configurable plugins.
+  Widget _buildPluginsSection(BuildContext context) {
     final al = AppLocalizations.of(context);
-    final entry = ref.watch(entrySoundSettingsProvider);
-    final configured = entry.soundName != null && entry.soundName!.isNotEmpty;
+    final pluginState = ref.watch(pluginManagerProvider);
+    final enabledCount = pluginState.plugins.where((p) => p.enabled).length;
+    final configurable = pluginState.plugins
+        .where((p) => p.enabled && p.manifest.settings.isNotEmpty)
+        .toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SectionHeader(al.entrySound),
+        _SectionHeader(al.pluginsTitle),
         const SizedBox(height: 8),
         Card(
           color: const Color(0xFF1A1A2E),
@@ -526,130 +530,84 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.campaign,
-                      color: configured ? Colors.blueAccent : Colors.grey,
-                      size: 22,
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const PluginManagerScreen(),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        configured ? entry.soundName! : al.entrySoundNone,
-                        style: TextStyle(
-                          color: configured ? Colors.white : Colors.grey,
-                          fontSize: 14,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.extension_outlined,
+                          color: Colors.blueAccent,
+                          size: 22,
                         ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                al.pluginsManage,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                al.pluginsCountSummary(
+                                  enabledCount,
+                                  pluginState.plugins.length,
+                                ),
+                                style: const TextStyle(
+                                  color: Colors.grey,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right, color: Colors.grey),
+                      ],
                     ),
-                    if (configured)
-                      IconButton(
-                        onPressed: _previewEntrySound,
-                        tooltip: al.entrySoundPreview,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.all(6),
-                        icon: const Icon(Icons.play_circle_outline, size: 20),
+                  ),
+                ),
+                if (configurable.isNotEmpty) ...[
+                  const Divider(height: 18, color: Color(0xFF2A2A4A)),
+                  for (final p in configurable)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(
+                        Icons.tune,
+                        size: 18,
                         color: Colors.blueAccent,
                       ),
-                  ],
-                ),
-                const Divider(height: 16, color: Color(0xFF2A2A4A)),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            al.entrySoundEnabled,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            al.entrySoundDesc,
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
+                      title: Text(
+                        p.manifest.name,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      trailing: const Icon(
+                        Icons.chevron_right,
+                        size: 18,
+                        color: Colors.grey,
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              PluginDetailScreen(pluginId: p.manifest.id),
+                        ),
                       ),
                     ),
-                    Switch(
-                      value: entry.enabled,
-                      activeTrackColor: Colors.blue,
-                      onChanged: (v) => ref
-                          .read(entrySoundSettingsProvider.notifier)
-                          .setEnabled(v),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            al.entrySoundLocalEcho,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            al.entrySoundLocalEchoDesc,
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch(
-                      value: entry.playLocally,
-                      activeTrackColor: Colors.blue,
-                      onChanged: (v) => ref
-                          .read(entrySoundSettingsProvider.notifier)
-                          .setPlayLocally(v),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _pickEntrySound,
-                    icon: const Icon(Icons.library_music, size: 18),
-                    label: Text(al.entrySoundPick),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.blueAccent,
-                      side: const BorderSide(color: Color(0xFF2A2A4A)),
-                    ),
-                  ),
-                ),
-                if (configured) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _clearEntrySound,
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      label: Text(al.entrySoundClear),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.blueAccent,
-                        side: const BorderSide(color: Color(0xFF2A2A4A)),
-                      ),
-                    ),
-                  ),
                 ],
               ],
             ),
@@ -657,36 +615,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ],
     );
-  }
-
-  Future<void> _pickEntrySound() async {
-    final al = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await EntrySoundService.pickAndStore();
-    if (result.code == EntrySoundService.cancelled) return;
-    if (result.code != 0) {
-      messenger.showSnackBar(SnackBar(content: Text(al.entrySoundInvalid)));
-      return;
-    }
-    await ref
-        .read(entrySoundSettingsProvider.notifier)
-        .setSoundName(result.name);
-  }
-
-  Future<void> _previewEntrySound() async {
-    final al = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final rc = await EntrySoundService.preview();
-    if (rc != 0) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(al.entrySoundPreviewFailed)),
-      );
-    }
-  }
-
-  Future<void> _clearEntrySound() async {
-    await EntrySoundService.clear();
-    await ref.read(entrySoundSettingsProvider.notifier).setSoundName(null);
   }
 
   /// User-custom background image: pick / reset + dimming slider. The image
@@ -1101,7 +1029,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             // default (see _buildAudioSection).
             _buildAudioSection(context),
             const SizedBox(height: 24),
-            _buildEntrySoundSection(context),
+            _buildPluginsSection(context),
             const SizedBox(height: 24),
             _buildBackgroundSection(context),
             const SizedBox(height: 24),

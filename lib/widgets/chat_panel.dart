@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/chat_message.dart';
 import '../models/ts_state.dart';
+import '../plugins/plugin_manager.dart';
 import 'ts_rich_text.dart';
 
 /// The chat bottom-sheet body: a conversation tab row (channel / server /
@@ -48,9 +49,24 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
 
-    final conversation = ref.read(
-      tsConnectionProvider.select((s) => s.selectedConversation),
-    );
+    final conn = ref.read(tsConnectionProvider);
+    final conversation = conn.selectedConversation;
+    if (text.startsWith('/')) {
+      final handled = ref
+          .read(pluginManagerProvider.notifier)
+          .tryHandleSlashCommand(
+            rawText: text,
+            conversation: conversation,
+            activeProtocol: conn.activeProtocol.wireValue,
+            onSystemMessage: _notifier.appendSystemMessage,
+          );
+      if (handled) {
+        _controller.clear();
+        _scrollToBottom();
+        return;
+      }
+    }
+
     if (conversation.startsWith('pm:')) {
       _notifier.sendPrivateMessage(int.parse(conversation.substring(3)), text);
     } else if (conversation == 'server') {
@@ -165,6 +181,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
                       _buildMessageTile(context, messages[index], conn),
                 ),
         ),
+        _buildSlashHintBar(conn),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           color: const Color(0xFF1A1A2E),
@@ -195,6 +212,59 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSlashHintBar(TsConnectionState conn) {
+    final commands = ref
+        .watch(pluginManagerProvider)
+        .commandsFor(conn.activeProtocol.wireValue);
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _controller,
+      builder: (context, value, _) {
+        final txt = value.text;
+        if (!txt.startsWith('/') || txt.contains(' ')) {
+          return const SizedBox.shrink();
+        }
+        final prefix = txt.substring(1).toLowerCase();
+        final matches = <String>[
+          if ('help'.startsWith(prefix)) 'help',
+          for (final c in commands)
+            if (c.command.name.toLowerCase().startsWith(prefix)) c.command.name,
+        ];
+        if (matches.isEmpty) return const SizedBox.shrink();
+        return Container(
+          height: 36,
+          color: const Color(0xFF12122A),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: matches.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (_, idx) {
+              final cmd = matches[idx];
+              return ActionChip(
+                backgroundColor: const Color(0xFF1A1A2E),
+                side: const BorderSide(color: Color(0xFF2A2A4A)),
+                label: Text(
+                  '/$cmd',
+                  style: const TextStyle(
+                    color: Colors.blueAccent,
+                    fontSize: 12,
+                  ),
+                ),
+                onPressed: () {
+                  final next = '/$cmd ';
+                  _controller.value = TextEditingValue(
+                    text: next,
+                    selection: TextSelection.collapsed(offset: next.length),
+                  );
+                },
+              );
+            },
+          ),
+        );
+      },
     );
   }
 

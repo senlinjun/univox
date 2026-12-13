@@ -1,0 +1,135 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:NEk0/plugins/plugin_manifest.dart';
+
+void main() {
+  group('PluginManifest', () {
+    test('parses valid manifest with settings, commands, and UI actions', () {
+      final manifest = PluginManifest.fromJson({
+        'schema_version': 1,
+        'id': 'com.example.soundboard',
+        'name': 'Soundboard',
+        'version': '1.2.0',
+        'author': 'Tester',
+        'description': 'Plays clips',
+        'entry': 'main.lua',
+        'protocols': ['ts3', 'univox'],
+        'permissions': ['events.read', 'audio.inject', 'audio.dsp'],
+        'settings': [
+          {
+            'key': 'gain',
+            'type': 'slider',
+            'label': 'Volume',
+            'min': 0.0,
+            'max': 2.0,
+            'step': 0.1,
+            'default': 1.5,
+          },
+          {
+            'key': 'sound_file',
+            'type': 'file',
+            'label': 'Clip',
+            'extensions': ['wav'],
+            'preview_audio': true,
+          },
+        ],
+        'commands': [
+          {
+            'name': 'boom',
+            'usage': '/boom',
+            'description': 'Play boom',
+            'protocols': ['univox'],
+            'requires_capability': 'rtmp_stream',
+          },
+        ],
+        'toolbar_actions': [
+          {'id': 'trigger', 'label': 'Trigger', 'icon': 'bolt'},
+        ],
+        'channel_menu': [
+          {'id': 'ch_act', 'label': 'Channel Act', 'icon': 'campaign'},
+        ],
+        'client_menu': [
+          {'id': 'cl_act', 'label': 'Client Act', 'icon': 'waving_hand'},
+        ],
+      });
+
+      expect(manifest.id, 'com.example.soundboard');
+      expect(manifest.permissions, contains(PluginPermission.audioDsp));
+      expect(PluginPermission.audioDsp.isElevated, isTrue);
+      expect(PluginPermission.moderation.isElevated, isTrue);
+      expect(PluginPermission.eventsRead.isElevated, isFalse);
+
+      expect(manifest.settings.length, 2);
+      expect(manifest.settings[1].previewAudio, isTrue);
+      expect(manifest.defaultConfig()['gain'], 1.5);
+
+      expect(manifest.supportsProtocol('ts3'), isTrue);
+      expect(manifest.supportsProtocol('univox'), isTrue);
+      expect(manifest.supportsProtocol('unknown'), isFalse);
+
+      final cmd = manifest.commands.single;
+      expect(
+        manifest.contributionMatches(
+          cmd.protocols,
+          cmd.requiresCapability,
+          'univox',
+        ),
+        isTrue,
+      );
+      expect(
+        manifest.contributionMatches(
+          cmd.protocols,
+          cmd.requiresCapability,
+          'ts3',
+        ),
+        isFalse,
+      );
+    });
+
+    test('rejects invalid schema_version, id, entry path, and permission', () {
+      expect(
+        () => PluginManifest.fromJson({
+          'schema_version': 2,
+          'id': 'ok.id',
+          'name': 'A',
+          'version': '1.0',
+          'entry': 'main.lua',
+        }),
+        throwsA(isA<PluginManifestException>()),
+      );
+
+      expect(
+        () => PluginManifest.fromJson({
+          'schema_version': 1,
+          'id': '../bad',
+          'name': 'A',
+          'version': '1.0',
+          'entry': 'main.lua',
+        }),
+        throwsA(isA<PluginManifestException>()),
+      );
+
+      expect(
+        () => PluginManifest.fromJson({
+          'schema_version': 1,
+          'id': 'ok.id',
+          'name': 'A',
+          'version': '1.0',
+          'entry': '../escape.lua',
+        }),
+        throwsA(isA<PluginManifestException>()),
+      );
+
+      expect(
+        () => PluginManifest.fromJson({
+          'schema_version': 1,
+          'id': 'ok.id',
+          'name': 'A',
+          'version': '1.0',
+          'entry': 'main.lua',
+          'permissions': ['root.all'],
+        }),
+        throwsA(isA<PluginManifestException>()),
+      );
+    });
+  });
+}

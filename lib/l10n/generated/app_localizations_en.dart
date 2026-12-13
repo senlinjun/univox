@@ -1384,4 +1384,148 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get protocolUnivox => 'Univox';
+
+  @override
+  String get pluginsTitle => 'Plugins';
+
+  @override
+  String get pluginsManage => 'Manage plugins';
+
+  @override
+  String pluginsCountSummary(int enabled, int total) {
+    return '$enabled enabled · $total installed';
+  }
+
+  @override
+  String get pluginsImport => 'Import plugin (.zip)';
+
+  @override
+  String get pluginsRestoreBundled => 'Restore bundled plugins';
+
+  @override
+  String get pluginsRestored => 'Bundled plugins restored';
+
+  @override
+  String get pluginsEmpty => 'No plugins installed';
+
+  @override
+  String get pluginsEmptyHint => 'Import a .zip plugin package to extend NEk0.';
+
+  @override
+  String get pluginBundledBadge => 'Bundled';
+
+  @override
+  String get pluginActiveStatus => 'Running';
+
+  @override
+  String get pluginDisabledStatus => 'Disabled';
+
+  @override
+  String get pluginFaultStatus => 'Error';
+
+  @override
+  String get pluginProtocolAll => 'All protocols';
+
+  @override
+  String pluginProtocolRestricted(String protocols) {
+    return 'Protocols: $protocols';
+  }
+
+  @override
+  String get pluginPermissionsTitle => 'Permissions';
+
+  @override
+  String get pluginElevatedBadge => 'Elevated';
+
+  @override
+  String get pluginSettingsTitle => 'Settings';
+
+  @override
+  String get pluginLogsTitle => 'Logs';
+
+  @override
+  String get pluginLogsEmpty => 'No log entries yet';
+
+  @override
+  String get pluginLogsRefresh => 'Refresh';
+
+  @override
+  String get pluginLogsClear => 'Clear';
+
+  @override
+  String get pluginUninstall => 'Uninstall plugin';
+
+  @override
+  String pluginUninstallConfirm(String name) {
+    return 'Uninstall \"$name\" and delete its private data?';
+  }
+
+  @override
+  String get pluginImportTitle => 'Install plugin?';
+
+  @override
+  String get pluginImportConfirm => 'Install';
+
+  @override
+  String pluginImportSuccess(String name) {
+    return 'Installed \"$name\"';
+  }
+
+  @override
+  String pluginImportInvalid(String error) {
+    return 'Invalid plugin package: $error';
+  }
+
+  @override
+  String get pluginFileNotSelected => 'No file selected';
+
+  @override
+  String get pluginFilePick => 'Choose file';
+
+  @override
+  String get pluginFilePreview => 'Preview';
+
+  @override
+  String get pluginFileClear => 'Clear';
+
+  @override
+  String get pluginFileInvalid =>
+      'Unsupported audio file (use 16-bit or float32 WAV)';
+
+  @override
+  String get pluginActionsTitle => 'Plugin actions';
+
+  @override
+  String get pluginSlashCommandsHint => 'Commands';
+
+  @override
+  String get pluginPermEventsRead =>
+      'Read server, channel, member, and chat events';
+
+  @override
+  String get pluginPermChatSend => 'Send channel, server, and private messages';
+
+  @override
+  String get pluginPermCommands => 'Register chat /commands';
+
+  @override
+  String get pluginPermModeration => 'Poke, move, or kick members';
+
+  @override
+  String get pluginPermNotifications => 'Show system notifications and toasts';
+
+  @override
+  String get pluginPermAudioSfx => 'Play local WAV sound effects';
+
+  @override
+  String get pluginPermAudioInject =>
+      'Broadcast WAV audio clips into voice channels';
+
+  @override
+  String get pluginPermAudioDsp =>
+      'Process live microphone and playback audio streams';
+
+  @override
+  String get pluginPermStorage =>
+      'Store private files inside the plugin directory';
 }

@@ -620,6 +620,7 @@ pub(crate) async fn do_connect(
         let mut state = STATE.lock();
         state.connecting = false;
         state.connected = true;
+        state.active_protocol = "ts3".to_string();
         state.server_name = server.name.clone();
         state.own_client_id = own_id;
         // A fresh connection starts unmuted and present (no initial_state is
@@ -629,7 +630,7 @@ pub(crate) async fn do_connect(
         state.self_away = false;
         state.channels = channels;
         state.clients = clients;
-        state.pending_events.push_back(TsEvent::Connected {
+        state.push_event(TsEvent::Connected {
             server_name: server.name.clone(),
             client_id: own_id,
             ask_for_privilegekey,
@@ -692,9 +693,10 @@ pub(crate) async fn do_connect(
                     let mut s = STATE.lock();
                     s.connected = false;
                     s.disconnect_requested = false;
-                    s.pending_events.push_back(TsEvent::Disconnected {
+                    s.push_event(TsEvent::Disconnected {
                         reason: format!("Internal error: {}", msg),
                     });
+                    s.active_protocol.clear();
                     drop(s);
                     schedule_sfx_teardown(SFX_CONNECTION_LOST);
                     *COMMAND_TX.lock() = None;
@@ -977,7 +979,7 @@ fn refresh_roster(book: &univox_core_ts3::Book, generation: u64) {
     let ch_changed = apply_channel_snapshot(&mut state.channels, ch);
     let cl_changed = apply_snapshot(&mut state.clients, cl);
     if ch_changed || cl_changed {
-        state.pending_events.push_back(TsEvent::ChannelsUpdated {});
+        state.push_event(TsEvent::ChannelsUpdated {});
     }
 }
 
@@ -1036,7 +1038,7 @@ async fn handle_univox_event(
             let inbound = armed && author != own_client;
             match message.target {
                 Some(MessageTarget::Poke(_)) => {
-                    STATE.lock().pending_events.push_back(TsEvent::Poke {
+                    STATE.lock().push_event(TsEvent::Poke {
                         from_client: name.clone(),
                         from_client_id: author as u32,
                         message: message.content.clone(),
@@ -1048,8 +1050,7 @@ async fn handle_univox_event(
                 Some(MessageTarget::Server) => {
                     STATE
                         .lock()
-                        .pending_events
-                        .push_back(TsEvent::TextMessage {
+                        .push_event(TsEvent::TextMessage {
                             from_client: name.clone(),
                             from_client_id: author as u32,
                             to_client_id: 0,
@@ -1063,8 +1064,7 @@ async fn handle_univox_event(
                 Some(MessageTarget::Direct(tid)) => {
                     STATE
                         .lock()
-                        .pending_events
-                        .push_back(TsEvent::TextMessage {
+                        .push_event(TsEvent::TextMessage {
                             from_client: name.clone(),
                             from_client_id: author as u32,
                             // The echo of our own sent PM carries the OTHER
@@ -1081,8 +1081,7 @@ async fn handle_univox_event(
                 Some(MessageTarget::Channel(_)) => {
                     STATE
                         .lock()
-                        .pending_events
-                        .push_back(TsEvent::TextMessage {
+                        .push_event(TsEvent::TextMessage {
                             from_client: name.clone(),
                             from_client_id: author as u32,
                             to_client_id: 0,
@@ -1120,8 +1119,7 @@ async fn handle_univox_event(
                     if !recent.chat_dedupe(mid) {
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientEnterChannel {
+                            .push_event(TsEvent::ClientEnterChannel {
                                 client_id: mid as u32,
                                 nickname: member.nickname.clone(),
                                 reason: r,
@@ -1169,8 +1167,7 @@ async fn handle_univox_event(
                         let invoker = invoker_name(&book, &reason);
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientLeaveChannel {
+                            .push_event(TsEvent::ClientLeaveChannel {
                                 client_id: mid as u32,
                                 nickname: nickname.clone(),
                                 kind,
@@ -1281,8 +1278,7 @@ async fn handle_univox_event(
                 let inv = invoker_name_by_id(&book, invoker_id, kind);
                 STATE
                     .lock()
-                    .pending_events
-                    .push_back(TsEvent::SelfMoved {
+                    .push_event(TsEvent::SelfMoved {
                         to_channel_id: to_channel as u32,
                         to_channel_name: book_channel_name(&book, to_channel),
                         invoker: inv,
@@ -1337,8 +1333,7 @@ async fn handle_univox_event(
                         let inv = invoker_name_by_id(&book, invoker_id, kind);
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientLeaveChannel {
+                            .push_event(TsEvent::ClientLeaveChannel {
                                 client_id: mid as u32,
                                 nickname: nickname.clone(),
                                 kind,
@@ -1357,8 +1352,7 @@ async fn handle_univox_event(
                     if !recent.chat_dedupe(mid) {
                         STATE
                             .lock()
-                            .pending_events
-                            .push_back(TsEvent::ClientEnterChannel {
+                            .push_event(TsEvent::ClientEnterChannel {
                                 client_id: mid as u32,
                                 nickname: nickname.clone(),
                                 reason,
@@ -1487,9 +1481,10 @@ async fn handle_univox_event(
                 {
                     let mut s = STATE.lock();
                     s.connected = false;
-                    s.pending_events.push_back(TsEvent::Disconnected {
+                    s.push_event(TsEvent::Disconnected {
                         reason: disconnect_reason_text(&reason),
                     });
+                    s.active_protocol.clear();
                 }
                 if SFX_SUPPRESS_DISCONNECT.load(Ordering::Relaxed) {
                     // Kicked/banned: the kick/ban sound just played — keep
@@ -1523,9 +1518,10 @@ fn finalize_passive_disconnect(generation: u64, reason: &str) {
     let mut s = STATE.lock();
     s.connected = false;
     s.disconnect_requested = false;
-    s.pending_events.push_back(TsEvent::Disconnected {
+    s.push_event(TsEvent::Disconnected {
         reason: reason.to_string(),
     });
+    s.active_protocol.clear();
     drop(s);
     if SFX_SUPPRESS_DISCONNECT.load(Ordering::Relaxed) {
         SFX_SUPPRESS_DISCONNECT.store(false, Ordering::Relaxed);
@@ -1544,11 +1540,12 @@ async fn do_disconnect(session: &Arc<Ts3Session>, generation: u64) {
     let current_gen = crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
     if current_gen == generation {
         let mut s = STATE.lock();
-        s.pending_events.push_back(TsEvent::Disconnected {
+        s.push_event(TsEvent::Disconnected {
             reason: "User disconnected".into(),
         });
         s.connected = false;
         s.disconnect_requested = false;
+        s.active_protocol.clear();
         drop(s);
         *COMMAND_TX.lock() = None;
     }
@@ -2333,66 +2330,78 @@ async fn handle_command(
                 }
             }
         }
-        Command::PlayEntrySound { data, echo } => {
-            // Broadcast the user's entry sound. Local echo first (only when
-            // the user wants it): install the samples as SFX kind 38 and
-            // let the output mixer play them (the same path the settings
-            // preview uses). The uplink is paced from a dedicated task so
-            // this loop keeps servicing events and commands meanwhile; the
-            // connection actor assigns the voice sequence numbers, as for
-            // SendAudio.
+        Command::InjectAudio {
+            data,
+            echo,
+            gain,
+            interrupt,
+        } => {
+            if ENTRY_SOUND_PLAYING.load(Ordering::Relaxed) && !interrupt {
+                return false;
+            }
+            let inject_gen = crate::AUDIO_INJECT_GEN.fetch_add(1, Ordering::SeqCst) + 1;
             ENTRY_SOUND_PLAYING.store(true, Ordering::Relaxed);
+            let scaled: Vec<f32> = if (gain - 1.0).abs() > 1e-4 {
+                let g = gain.clamp(0.0, 2.0);
+                data.iter().map(|&s| (s * g).clamp(-1.0, 1.0)).collect()
+            } else {
+                data
+            };
             if echo {
                 let guard = crate::SFX_SAMPLES.load();
                 let mut next = (**guard).clone();
                 drop(guard);
                 next[(SFX_ENTRY_SOUND - 1) as usize] =
-                    Some(std::sync::Arc::new(data.clone()));
+                    Some(std::sync::Arc::new(scaled.clone()));
                 crate::SFX_SAMPLES.store(std::sync::Arc::new(next));
                 if AUDIO_STREAM.lock().unwrap().0.is_none() {
                     restart_output_stream();
                 }
-                push_sfx(SFX_ENTRY_SOUND, "entry sound local echo");
+                push_sfx(SFX_ENTRY_SOUND, "audio inject local echo");
             }
             let conn = session.conn();
-            let total_ms = data.len() as u64 * 1000 / 48_000;
+            let total_ms = scaled.len() as u64 * 1000 / 48_000;
             RUNTIME.spawn(async move {
                 match opus_rs::OpusEncoder::new(48000, 1, opus_rs::Application::Voip) {
                     Ok(mut encoder) => {
-                        // A dead connection (disconnect mid-sound) or a fast
-                        // reconnect would otherwise keep the stale task
-                        // sending: bail out once the generation moved on.
                         let generation =
                             crate::CONNECTION_GENERATION.load(Ordering::SeqCst);
                         let mut enc_buf = [0u8; 4000];
                         let mut ticker = tokio::time::interval(Duration::from_millis(20));
                         ticker
                             .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                        ticker.tick().await; // interval fires immediately — consume
-                        for frame in entry_sound_frames(&data) {
+                        ticker.tick().await;
+                        for frame in entry_sound_frames(&scaled) {
                             if crate::CONNECTION_GENERATION.load(Ordering::SeqCst)
                                 != generation
+                                || crate::AUDIO_INJECT_GEN.load(Ordering::SeqCst)
+                                    != inject_gen
                             {
                                 break;
                             }
                             match encoder.encode(frame, crate::vad::FRAME, &mut enc_buf) {
                                 Ok(len) => {
-                                    // Codec byte + opus payload, as in SendAudio.
                                     let mut content = Vec::with_capacity(1 + len);
                                     content.push(univox_ts3_proto::CODEC_OPUS_VOICE);
                                     content.extend_from_slice(&enc_buf[..len]);
                                     conn.send_voice(content, PacketType::Voice).await;
                                 }
-                                Err(e) => eprintln!("[entry] opus encode error: {}", e),
+                                Err(e) => eprintln!("[inject] opus encode error: {}", e),
                             }
                             ticker.tick().await;
                         }
                     }
-                    Err(e) => eprintln!("[entry] encoder error: {}", e),
+                    Err(e) => eprintln!("[inject] encoder error: {}", e),
                 }
-                ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
-                eprintln!("[entry] broadcast finished ({}ms)", total_ms);
+                if crate::AUDIO_INJECT_GEN.load(Ordering::SeqCst) == inject_gen {
+                    ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
+                }
+                eprintln!("[inject] broadcast finished ({}ms)", total_ms);
             });
+        }
+        Command::StopInjectAudio => {
+            crate::AUDIO_INJECT_GEN.fetch_add(1, Ordering::SeqCst);
+            ENTRY_SOUND_PLAYING.store(false, Ordering::Relaxed);
         }
     }
     false
