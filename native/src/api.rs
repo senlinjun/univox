@@ -758,7 +758,7 @@ async fn do_connect_dispatch(
             // Univox server accepts TCP cleanly, use Univox; otherwise fall back to TS3 UDP.
             let is_univox = if let Some(probe) = parse_probe_tcp_addr(&address) {
                 match tokio::time::timeout(
-                    Duration::from_millis(1200),
+                    Duration::from_millis(500),
                     tokio::net::TcpStream::connect(&probe),
                 )
                 .await

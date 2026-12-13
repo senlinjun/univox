@@ -139,6 +139,13 @@ fn bad(input: &str) -> Error {
 /// 2. TSDNS on `host:tsdns_port` — ask where `<path>` lives;
 /// 3. fall back to [`DEFAULT_PORT`].
 pub async fn resolve_port(host: &str, path: &str, tsdns_port: u16) -> Result<u16> {
+    if host
+        .trim_matches(|c| c == '[' || c == ']')
+        .parse::<std::net::IpAddr>()
+        .is_ok()
+    {
+        return Ok(DEFAULT_PORT);
+    }
     if let Some(port) = srv_lookup(host).await? {
         return Ok(port);
     }
@@ -163,7 +170,7 @@ async fn srv_lookup(host: &str) -> Result<Option<u16>> {
 /// server answers "0" (default port) or does not answer.
 pub async fn tsdns_lookup(host: &str, tsdns_port: u16, path: &str) -> Result<Option<u16>> {
     let stream = match tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_millis(1000),
         tokio::net::TcpStream::connect((host, tsdns_port)),
     )
     .await
@@ -180,7 +187,7 @@ pub async fn tsdns_lookup(host: &str, tsdns_port: u16, path: &str) -> Result<Opt
         .await
         .map_err(|e| Error::Other(format!("tsdns write: {e}")))?;
     let mut line = String::new();
-    tokio::time::timeout(Duration::from_secs(5), rd.read_line(&mut line))
+    tokio::time::timeout(Duration::from_secs(2), rd.read_line(&mut line))
         .await
         .map_err(|_| Error::Timeout)?
         .map_err(|e| Error::Other(format!("tsdns read: {e}")))?;
@@ -246,5 +253,18 @@ mod tests {
         let a = parse("::1").unwrap();
         assert_eq!(a.host, "::1");
         assert_eq!(a.port, DEFAULT_PORT);
+    }
+
+    #[tokio::test]
+    async fn resolve_port_skips_tsdns_for_ip_literals() {
+        for host in ["8.148.238.168", "::1", "[::1]"] {
+            let start = std::time::Instant::now();
+            let port = resolve_port(host, "", DEFAULT_TSDNS_PORT).await.unwrap();
+            assert_eq!(port, DEFAULT_PORT);
+            assert!(
+                start.elapsed() < Duration::from_millis(200),
+                "resolve_port({host}) should return immediately without TSDNS"
+            );
+        }
     }
 }

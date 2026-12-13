@@ -35,6 +35,21 @@ pub async fn spawn_once(
     Ok((Arc::new(conn), clid))
 }
 
+/// Delay before retry attempt `attempt`. On the first retry after error 521
+/// ("too many clones"), we immediately switch to a fresh `Identity::create()`
+/// rather than waiting 2 seconds for the old identity's server-side slot.
+fn retry_delay(attempt: usize, last_err: Option<&Error>) -> Duration {
+    if attempt == 0 {
+        return Duration::ZERO;
+    }
+    if attempt == 1
+        && last_err.is_some_and(|e| e.is_server_err(proto::error::ids::TOO_MANY_CLONES))
+    {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(2000)
+}
+
 /// Connect a client session over the native UDP protocol and return the
 /// connection handle plus our assigned client id.
 pub async fn connect(
@@ -44,10 +59,9 @@ pub async fn connect(
 ) -> Result<(Arc<UdpConnection>, u16), Error> {
     let mut last_err = None;
     for attempt in 0..3 {
-        if attempt > 0 {
-            // A failed attempt may leave a registered clone server-side;
-            // give the server time to drop it before retrying.
-            tokio::time::sleep(Duration::from_millis(2000)).await;
+        let delay = retry_delay(attempt, last_err.as_ref());
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
         }
         // A failed attempt can leave the identity registered as a clone;
         // retries use a fresh identity to avoid "too many clones" (521).
@@ -65,4 +79,28 @@ pub async fn connect(
         }
     }
     Err(last_err.unwrap_or(Error::Timeout))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_delay_skips_wait_on_first_clone_rejection() {
+        let clone_err = Error::Server {
+            id: proto::error::ids::TOO_MANY_CLONES,
+            msg: "too many clones already connected".into(),
+            extra: Vec::new(),
+        };
+        assert_eq!(retry_delay(0, None), Duration::ZERO);
+        assert_eq!(retry_delay(1, Some(&clone_err)), Duration::ZERO);
+        assert_eq!(
+            retry_delay(2, Some(&clone_err)),
+            Duration::from_millis(2000)
+        );
+        assert_eq!(
+            retry_delay(1, Some(&Error::Timeout)),
+            Duration::from_millis(2000)
+        );
+    }
 }

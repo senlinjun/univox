@@ -45,6 +45,7 @@ pub mod ids {
     pub const OK: i32 = 0;
     pub const COMMAND_NOT_FOUND: i32 = 256;
     pub const LOGIN_FAILED: i32 = 520;
+    pub const TOO_MANY_CLONES: i32 = 521;
     pub const INVALID_PASSWORD: i32 = 522;
     pub const ALREADY_LOGGED_IN: i32 = 513;
     pub const NOT_LOGGED_IN: i32 = 524;
