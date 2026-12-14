@@ -36,7 +36,7 @@ void main() {
             'assets/plugins/entry_sound/manifest.json',
           ).readAsString();
         }
-        return File('assets/plugins/entry_sound/main.lua').readAsString();
+        return File('assets/plugins/entry_sound/main.js').readAsString();
       },
     );
   });
@@ -56,15 +56,15 @@ void main() {
           'id': 'org.test.wrapped',
           'name': 'Wrapped',
           'version': '1.0.0',
-          'entry': 'main.lua',
+          'entry': 'main.js',
           'permissions': ['commands'],
         }),
-        'MyPlugin/main.lua': 'univox.log("info", "v1")',
+        'MyPlugin/main.js': 'univox.log("info", "v1")',
       });
 
       final installed = await store.installZipBytes(zip);
       expect(installed.manifest.id, 'org.test.wrapped');
-      expect(File('${installed.dirPath}/main.lua').existsSync(), isTrue);
+      expect(File('${installed.dirPath}/main.js').existsSync(), isTrue);
 
       // Store a user setting file under data/
       final rel = await store.storeSettingFile(
@@ -82,14 +82,14 @@ void main() {
           'id': 'org.test.wrapped',
           'name': 'Wrapped',
           'version': '2.0.0',
-          'entry': 'main.lua',
+          'entry': 'main.js',
         }),
-        'main.lua': 'univox.log("info", "v2")',
+        'main.js': 'univox.log("info", "v2")',
       });
       await store.installZipBytes(zipV2);
       expect(File('${installed.dirPath}/data/clip.wav').existsSync(), isTrue);
       expect(
-        File('${installed.dirPath}/main.lua').readAsStringSync(),
+        File('${installed.dirPath}/main.js').readAsStringSync(),
         contains('v2'),
       );
 
@@ -106,13 +106,13 @@ void main() {
     'rejects path traversal, missing manifest, and missing entry script',
     () {
       final traversalZip = _buildZip({
-        '../evil.lua': 'x',
+        '../evil.js': 'x',
         'manifest.json': jsonEncode({
           'schema_version': 1,
           'id': 'org.test.evil',
           'name': 'Evil',
           'version': '1.0.0',
-          'entry': 'main.lua',
+          'entry': 'main.js',
         }),
       });
       expect(
@@ -126,7 +126,7 @@ void main() {
         ),
       );
 
-      final noManifestZip = _buildZip({'main.lua': 'return 1'});
+      final noManifestZip = _buildZip({'main.js': 'return 1'});
       expect(
         () => store.inspectZipBytes(noManifestZip),
         throwsA(
@@ -144,7 +144,7 @@ void main() {
           'id': 'org.test.missing',
           'name': 'Missing',
           'version': '1.0.0',
-          'entry': 'main.lua',
+          'entry': 'main.js',
         }),
       });
       expect(
@@ -180,7 +180,10 @@ void main() {
       expect(list.single.bundled, isTrue);
 
       final prefs = await SharedPreferences.getInstance();
-      final cfg = PluginPackageStore.loadConfigSync(prefs, 'univox.entry_sound');
+      final cfg = PluginPackageStore.loadConfigSync(
+        prefs,
+        'univox.entry_sound',
+      );
       expect(cfg['sound_file'], 'data/sound_file.wav');
       expect(cfg['sound_file_name'], 'airhorn.wav');
       expect(cfg['local_echo'], isFalse);
@@ -202,6 +205,63 @@ void main() {
       expect(
         (await store.listInstalled()).single.manifest.id,
         'univox.entry_sound',
+      );
+    },
+  );
+
+  test(
+    'upgrades legacy main.lua entry_sound package to main.js while preserving data and config',
+    () async {
+      final legacyPluginDir = Directory('${pluginsDir.path}/univox.entry_sound')
+        ..createSync(recursive: true);
+      File('${legacyPluginDir.path}/manifest.json').writeAsStringSync(
+        jsonEncode({
+          'schema_version': 1,
+          'id': 'univox.entry_sound',
+          'name': 'Entry Sound',
+          'version': '1.0.0',
+          'entry': 'main.lua',
+        }),
+      );
+      File('${legacyPluginDir.path}/main.lua').writeAsStringSync('-- legacy');
+      final dataDir = Directory('${legacyPluginDir.path}/data')
+        ..createSync(recursive: true);
+      File('${dataDir.path}/sound_file.wav').writeAsBytesSync([1, 3, 5, 7]);
+
+      SharedPreferences.setMockInitialValues({
+        PluginPackageStore.seededIdsKey: ['univox.entry_sound'],
+        PluginPackageStore.installedIdsKey: ['univox.entry_sound'],
+        PluginPackageStore.enabledIdsKey: ['univox.entry_sound'],
+        '${PluginPackageStore.configPrefix}univox.entry_sound': jsonEncode({
+          'sound_file': 'data/sound_file.wav',
+          'gain': 1.25,
+        }),
+      });
+
+      await store.seedBundledPlugins();
+
+      final list = await store.listInstalled();
+      expect(list.length, 1);
+      expect(list.single.manifest.entry, 'main.js');
+      expect(File('${legacyPluginDir.path}/main.js').existsSync(), isTrue);
+      expect(File('${legacyPluginDir.path}/main.lua').existsSync(), isFalse);
+      expect(File('${dataDir.path}/sound_file.wav').readAsBytesSync(), [
+        1,
+        3,
+        5,
+        7,
+      ]);
+
+      final prefs = await SharedPreferences.getInstance();
+      final cfg = PluginPackageStore.loadConfigSync(
+        prefs,
+        'univox.entry_sound',
+      );
+      expect(cfg['sound_file'], 'data/sound_file.wav');
+      expect(cfg['gain'], 1.25);
+      expect(
+        prefs.getStringList(PluginPackageStore.enabledIdsKey),
+        contains('univox.entry_sound'),
       );
     },
   );

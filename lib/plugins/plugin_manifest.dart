@@ -366,7 +366,7 @@ class PluginManifest {
         entry.contains('..') ||
         entry.startsWith('/') ||
         entry.startsWith('\\') ||
-        !entry.trim().toLowerCase().endsWith('.lua')) {
+        !entry.trim().toLowerCase().endsWith('.js')) {
       throw PluginManifestException('Invalid entry script path: $entry');
     }
 

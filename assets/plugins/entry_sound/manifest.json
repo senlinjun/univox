@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "Univox",
   "description": "Broadcast a custom WAV clip into your channel right after connecting to a server.",
-  "entry": "main.lua",
+  "entry": "main.js",
   "protocols": ["*"],
   "permissions": [
     "events.read",

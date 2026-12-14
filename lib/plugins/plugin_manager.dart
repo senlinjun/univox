@@ -176,7 +176,7 @@ class PluginManagerNotifier extends Notifier<PluginManagerState> {
   PluginManagerState build() => const PluginManagerState();
 
   /// Seeds bundled plugins (including legacy Entry Sound migration) and loads
-  /// all enabled dynamic plugins into the Rust Lua host.
+  /// all enabled dynamic plugins into the Rust JavaScript host.
   Future<void> init() {
     if (state.initialized) return Future.value();
     return _initFuture ??= _doInit();

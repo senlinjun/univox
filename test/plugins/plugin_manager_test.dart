@@ -95,7 +95,7 @@ void main() {
             'assets/plugins/entry_sound/manifest.json',
           ).readAsString();
         }
-        return File('assets/plugins/entry_sound/main.lua').readAsString();
+        return File('assets/plugins/entry_sound/main.js').readAsString();
       },
     );
     container = ProviderContainer(
@@ -123,7 +123,10 @@ void main() {
       expect(state.initialized, isTrue);
       expect(state.byId('univox.entry_sound')?.enabled, isTrue);
       expect(state.byId('univox.entry_sound')?.loaded, isTrue);
-      expect(fakeBridge.loadedConfigs.containsKey('univox.entry_sound'), isTrue);
+      expect(
+        fakeBridge.loadedConfigs.containsKey('univox.entry_sound'),
+        isTrue,
+      );
 
       // Install a VoxCore-capable + all-protocol plugin with commands and UI actions.
       final zip = _zipOf({
@@ -132,7 +135,7 @@ void main() {
           'id': 'org.demo.helper',
           'name': 'Helper',
           'version': '1.0.0',
-          'entry': 'main.lua',
+          'entry': 'main.js',
           'permissions': ['commands', 'chat.send'],
           'settings': [
             {
@@ -166,7 +169,7 @@ void main() {
             {'id': 'poke_hi', 'label': 'Wave', 'icon': 'waving_hand'},
           ],
         }),
-        'main.lua': 'univox.log("info", "loaded")',
+        'main.js': 'univox.log("info", "loaded")',
       });
       final inspected = notifier.inspectZipBytes(zip);
       await notifier.installInspected(inspected, enable: true);
@@ -254,7 +257,9 @@ void main() {
       onToast: toasts.add,
     );
 
-    final rec = container.read(pluginManagerProvider).byId('univox.entry_sound')!;
+    final rec = container
+        .read(pluginManagerProvider)
+        .byId('univox.entry_sound')!;
     expect(rec.enabled, isFalse);
     expect(rec.loaded, isFalse);
     expect(rec.faultError, 'instruction budget exceeded');

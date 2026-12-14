@@ -1409,7 +1409,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginsEmpty => 'No plugins installed';
 
   @override
-  String get pluginsEmptyHint => 'Import a .zip plugin package to extend Univox.';
+  String get pluginsEmptyHint =>
+      'Import a .zip plugin package to extend Univox.';
 
   @override
   String get pluginBundledBadge => 'Bundled';

@@ -45,9 +45,11 @@ arc-swap = "1"
 # mic uplink. 48 kHz / 480-sample frames, i16-range f32 input, returns the
 # frame voice probability (see native/src/vad.rs).
 nnnoiseless = "0.5"
-# Embedded Lua 5.4 scripting engine for cross-platform third-party plugins.
-# `vendored` compiles ANSI C via the `cc` crate (no cmake / libclang / libc++).
-mlua = { version = "0.12", features = ["lua54", "vendored", "serde", "send"] }
+# Embedded QuickJS-NG (ES2023+) scripting engine for cross-platform plugins.
+# Linux and Windows MSVC use rquickjs-sys's pregenerated bindings (no
+# bindgen/libclang/cmake). `parallel` makes Runtime/Context Send + Sync and
+# updates QuickJS stack top automatically on Context::with.
+rquickjs = { version = "0.15", features = ["parallel"] }
 
 # Android-only: cpal/oboe resolve the JVM through ndk-context and query
 # AudioTrack buffer sizes via JNI when building streams. The context is
@@ -55,6 +57,9 @@ mlua = { version = "0.12", features = ["lua54", "vendored", "serde", "send"] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
+# rquickjs-sys does not ship pregenerated bindings for Android targets; enable
+# bindgen on Android only (pre_build.py configures NDK sysroot and libclang).
+rquickjs = { version = "0.15", features = ["parallel", "bindgen"] }
 
 # Linux-only: stable ALSA device enumeration for the picker UI. cpal's
 # probe-open enumeration drops any PCM the sound server currently holds, so

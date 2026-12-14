@@ -11,7 +11,7 @@ void main() {
         'version': '1.2.0',
         'author': 'Tester',
         'description': 'Plays clips',
-        'entry': 'main.lua',
+        'entry': 'main.js',
         'protocols': ['ts3', 'voxcore'],
         'permissions': ['events.read', 'audio.inject', 'audio.dsp'],
         'settings': [
@@ -88,11 +88,22 @@ void main() {
     test('rejects invalid schema_version, id, entry path, and permission', () {
       expect(
         () => PluginManifest.fromJson({
-          'schema_version': 2,
+          'schema_version': 1,
           'id': 'ok.id',
           'name': 'A',
           'version': '1.0',
           'entry': 'main.lua',
+        }),
+        throwsA(isA<PluginManifestException>()),
+      );
+
+      expect(
+        () => PluginManifest.fromJson({
+          'schema_version': 2,
+          'id': 'ok.id',
+          'name': 'A',
+          'version': '1.0',
+          'entry': 'main.js',
         }),
         throwsA(isA<PluginManifestException>()),
       );
@@ -103,7 +114,7 @@ void main() {
           'id': '../bad',
           'name': 'A',
           'version': '1.0',
-          'entry': 'main.lua',
+          'entry': 'main.js',
         }),
         throwsA(isA<PluginManifestException>()),
       );
@@ -114,7 +125,7 @@ void main() {
           'id': 'ok.id',
           'name': 'A',
           'version': '1.0',
-          'entry': '../escape.lua',
+          'entry': '../escape.js',
         }),
         throwsA(isA<PluginManifestException>()),
       );
@@ -125,7 +136,7 @@ void main() {
           'id': 'ok.id',
           'name': 'A',
           'version': '1.0',
-          'entry': 'main.lua',
+          'entry': 'main.js',
           'permissions': ['root.all'],
         }),
         throwsA(isA<PluginManifestException>()),

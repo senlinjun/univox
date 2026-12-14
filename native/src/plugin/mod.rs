@@ -1,17 +1,17 @@
-//! Unified Rust plugin host for Univox dynamic Lua 5.4 plugin packages.
+//! Unified Rust plugin host for Univox dynamic JavaScript (QuickJS-NG) plugin packages.
 //!
 //! Locking discipline:
 //! - `PLUGIN_HOST` is never held while awaiting network I/O or holding `STATE`.
 //! - The audio send path (`run_mic_pcm_hooks`) reads the lock-free `MIC_PCM_PLUGINS`
 //!   `ArcSwap` snapshot and uses `try_lock()` on each slot, never blocking on
-//!   `PLUGIN_HOST` or slow Lua execution.
+//!   `PLUGIN_HOST` or slow JS execution.
 //! - The real-time `cpal` output callback only touches the lock-free `ArcSwap`
-//!   native DSP chain in `dsp.rs` and never enters `PLUGIN_HOST` or Lua.
+//!   native DSP chain in `dsp.rs` and never enters `PLUGIN_HOST` or JS.
 
 pub mod dsp;
-pub mod lua_runtime;
+pub mod js_runtime;
 
-use crate::plugin::lua_runtime::{LuaPluginInner, MAX_CONSECUTIVE_FAULTS};
+use crate::plugin::js_runtime::{JsPluginInner, MAX_CONSECUTIVE_FAULTS};
 use crate::vad::FRAME;
 use crate::{emit_event, TsEvent, STATE};
 use arc_swap::ArcSwap;
@@ -33,10 +33,10 @@ pub struct PluginLogEntry {
     pub message: String,
 }
 
-static PLUGIN_HOST: Lazy<Mutex<HashMap<String, Arc<Mutex<LuaPluginInner>>>>> =
+static PLUGIN_HOST: Lazy<Mutex<HashMap<String, Arc<Mutex<JsPluginInner>>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
-static MIC_PCM_PLUGINS: Lazy<ArcSwap<Vec<Arc<Mutex<LuaPluginInner>>>>> =
+static MIC_PCM_PLUGINS: Lazy<ArcSwap<Vec<Arc<Mutex<JsPluginInner>>>>> =
     Lazy::new(|| ArcSwap::from_pointee(Vec::new()));
 
 pub static HAS_SCRIPT_MIC_DSP: AtomicBool = AtomicBool::new(false);
@@ -122,7 +122,7 @@ pub(crate) fn mark_mic_pcm_dirty() {
     MIC_PCM_DIRTY.store(true, Ordering::Release);
 }
 
-fn rebuild_mic_pcm_snapshot(host: &HashMap<String, Arc<Mutex<LuaPluginInner>>>) {
+fn rebuild_mic_pcm_snapshot(host: &HashMap<String, Arc<Mutex<JsPluginInner>>>) {
     let mut list = Vec::new();
     let mut ids: Vec<&String> = host.keys().collect();
     ids.sort();
@@ -175,7 +175,7 @@ pub fn load_plugin(
     };
 
     let gen = NEXT_PLUGIN_GEN.fetch_add(1, Ordering::Relaxed);
-    let inner = LuaPluginInner::new(
+    let inner = JsPluginInner::new(
         id.to_string(),
         version.to_string(),
         PathBuf::from(dir_path),
@@ -269,7 +269,7 @@ pub fn invoke_hook(id: &str, hook: &str, payload_json: &str) -> Result<serde_jso
     }
 }
 
-fn record_fault_locked(guard: &mut LuaPluginInner) -> bool {
+fn record_fault_locked(guard: &mut JsPluginInner) -> bool {
     guard.consecutive_faults += 1;
     if guard.consecutive_faults >= MAX_CONSECUTIVE_FAULTS {
         guard.fault_disabled = true;
@@ -347,7 +347,7 @@ fn handle_session_event_on_worker(
     payload: &serde_json::Value,
     active_protocol: &str,
 ) {
-    let snapshot: Vec<(String, Arc<Mutex<LuaPluginInner>>)> = {
+    let snapshot: Vec<(String, Arc<Mutex<JsPluginInner>>)> = {
         let host = PLUGIN_HOST.lock();
         host.iter().map(|(k, v)| (k.clone(), Arc::clone(v))).collect()
     };
@@ -415,7 +415,7 @@ fn handle_timer_on_worker(plugin_id: &str, plugin_gen: u64, timer_id: u64) {
     }
 }
 
-/// Runs Tier-2 Lua `on_mic_pcm` hooks on a 20 ms uplink frame.
+/// Runs Tier-2 JS `mic_pcm` hooks on a 20 ms uplink frame.
 /// Never blocks on `PLUGIN_HOST`; uses `try_lock()` per slot.
 pub fn run_mic_pcm_hooks(frame: &mut [f32; FRAME]) {
     if !HAS_SCRIPT_MIC_DSP.load(Ordering::Relaxed) {

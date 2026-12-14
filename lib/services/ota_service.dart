@@ -181,7 +181,10 @@ class OtaService {
   /// Download and install the APK, reporting progress via OtaEvent.
   static Stream<OtaEvent> downloadAndInstall(String apkUrl) {
     if (!isSupported) return const Stream.empty();
-    return OtaUpdate().execute(apkUrl, destinationFilename: 'univox_update.apk');
+    return OtaUpdate().execute(
+      apkUrl,
+      destinationFilename: 'univox_update.apk',
+    );
   }
 
   /// Pick the release asset matching the device ABI (split-per-abi builds),

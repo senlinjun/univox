@@ -63,7 +63,7 @@ class _BundledPluginSpec {
 class PluginPackageStore {
   static const int maxZipBytes = 25 * 1024 * 1024;
   static const int maxArchiveEntries = 128;
-  static const int maxLuaBytes = 1024 * 1024;
+  static const int maxScriptBytes = 1024 * 1024;
 
   static const _pluginsDirName = 'plugins';
   static const installedIdsKey = 'plugins_installed_ids';
@@ -75,7 +75,7 @@ class PluginPackageStore {
     _BundledPluginSpec(
       id: 'univox.entry_sound',
       assetDir: 'assets/plugins/entry_sound',
-      files: ['manifest.json', 'main.lua'],
+      files: ['manifest.json', 'main.js'],
       defaultEnabled: true,
     ),
   ];
@@ -149,7 +149,7 @@ class PluginPackageStore {
     for (final entry in fileEntries) {
       final norm = _sanitizeArchivePath(entry.name);
       final data = Uint8List.fromList(entry.content as List<int>);
-      if (norm.toLowerCase().endsWith('.lua') && data.length > maxLuaBytes) {
+      if (norm.toLowerCase().endsWith('.js') && data.length > maxScriptBytes) {
         throw PluginImportException(
           PluginImportError.tooLarge,
           '$norm exceeds 1 MB script limit',
@@ -293,18 +293,30 @@ class PluginPackageStore {
     for (final spec in _bundledSpecs) {
       final alreadySeeded = seeded.contains(spec.id);
       final dir = await pluginDir(spec.id);
-      final manifestFile = File('${dir.path}/manifest.json');
-      final missingOnDisk = !await manifestFile.exists();
-      if (!force && alreadySeeded && !missingOnDisk) {
-        continue;
-      }
-
       if (!force && alreadySeeded && !installed.contains(spec.id)) {
         // User explicitly uninstalled a bundled plugin; do not resurrect it.
         continue;
       }
 
-      await dir.create(recursive: true);
+      final manifestFile = File('${dir.path}/manifest.json');
+      final missingOnDisk = !await manifestFile.exists();
+      final needsLegacyUpgrade =
+          !missingOnDisk && await _needsLegacyScriptUpgrade(manifestFile, dir);
+      if (!force && alreadySeeded && !missingOnDisk && !needsLegacyUpgrade) {
+        continue;
+      }
+
+      if (await dir.exists()) {
+        // Remove stale script/manifest files (e.g., legacy main.lua) while
+        // preserving user-configured `data/` files.
+        await for (final entity in dir.list()) {
+          if (_basename(entity.path) == 'data') continue;
+          await entity.delete(recursive: true);
+        }
+      } else {
+        await dir.create(recursive: true);
+      }
+
       for (final rel in spec.files) {
         final content = await _loadAssetString('${spec.assetDir}/$rel');
         final out = File('${dir.path}/$rel');
@@ -330,6 +342,24 @@ class PluginPackageStore {
     await prefs.setStringList(seededIdsKey, seeded);
     await prefs.setStringList(installedIdsKey, installed);
     await prefs.setStringList(enabledIdsKey, enabled);
+  }
+
+  static Future<bool> _needsLegacyScriptUpgrade(
+    File manifestFile,
+    Directory dir,
+  ) async {
+    try {
+      final decoded = jsonDecode(await manifestFile.readAsString());
+      if (decoded is! Map<String, dynamic>) return true;
+      final entry = decoded['entry'];
+      if (entry is! String || !entry.trim().toLowerCase().endsWith('.js')) {
+        return true;
+      }
+      final entryFile = File('${dir.path}/${entry.trim()}');
+      return !await entryFile.exists();
+    } catch (_) {
+      return true;
+    }
   }
 
   Future<void> _migrateLegacyEntrySound(
