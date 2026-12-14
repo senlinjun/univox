@@ -85,6 +85,39 @@ void main() {
       );
     });
 
+    test('parses network, rtmp.publish, allowed_hosts, and panel_action', () {
+      final manifest = PluginManifest.fromJson({
+        'schema_version': 1,
+        'id': 'third.party.demo',
+        'name': 'Demo',
+        'version': '1.0.0',
+        'entry': 'main.js',
+        'protocols': ['voxcore'],
+        'permissions': ['network', 'rtmp.publish'],
+        'allowed_hosts': ['*.bilibili.com', 'B23.TV'],
+        'panel_action': 'open_panel',
+      });
+
+      expect(manifest.permissions, contains(PluginPermission.network));
+      expect(manifest.permissions, contains(PluginPermission.rtmpPublish));
+      expect(PluginPermission.network.isElevated, isTrue);
+      expect(PluginPermission.rtmpPublish.isElevated, isFalse);
+      expect(manifest.allowedHosts, ['*.bilibili.com', 'b23.tv']);
+      expect(manifest.panelAction, 'open_panel');
+
+      expect(
+        () => PluginManifest.fromJson({
+          'schema_version': 1,
+          'id': 'bad.hosts',
+          'name': 'Bad',
+          'version': '1.0.0',
+          'entry': 'main.js',
+          'allowed_hosts': ['https://example.com'],
+        }),
+        throwsA(isA<PluginManifestException>()),
+      );
+    });
+
     test('rejects invalid schema_version, id, entry path, and permission', () {
       expect(
         () => PluginManifest.fromJson({

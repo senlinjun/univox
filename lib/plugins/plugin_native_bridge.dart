@@ -49,7 +49,10 @@ abstract class PluginNativeBridge {
     required List<String> permissions,
     required List<String> protocols,
     required Map<String, dynamic> config,
+    List<String> allowedHosts = const [],
   });
+
+  List<Map<String, dynamic>> pollUiEvents();
 
   bool unloadPlugin(String id);
 

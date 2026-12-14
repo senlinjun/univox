@@ -16,6 +16,8 @@ String localizedPermissionDescription(
   PluginPermission.audioInject => al.pluginPermAudioInject,
   PluginPermission.audioDsp => al.pluginPermAudioDsp,
   PluginPermission.storage => al.pluginPermStorage,
+  PluginPermission.network => al.pluginPermNetwork,
+  PluginPermission.rtmpPublish => al.pluginPermRtmpPublish,
 };
 
 String localizedProtocolScope(AppLocalizations al, List<String> protocols) {
@@ -139,6 +141,20 @@ Future<bool> showPluginPermissionDialog(
                                 fontSize: 12,
                               ),
                             ),
+                            if (perm == PluginPermission.network) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                manifest.allowedHosts.isEmpty
+                                    ? al.pluginAllowedHostsAny
+                                    : al.pluginAllowedHostsList(
+                                        manifest.allowedHosts.join(', '),
+                                      ),
+                                style: const TextStyle(
+                                  color: Colors.orangeAccent,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

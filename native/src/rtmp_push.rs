@@ -8,24 +8,59 @@
 //!    (e.g. MKV, WebM, MOV/HEVC) and `ffmpeg` is available on `PATH`.
 //! 3. External encoder tracking (OBS / FFmpeg via generated RTMP URL + key).
 
-use crate::{RUNTIME, STATE, TsEvent, TsRtmpPushStatus, TsRtmpTicket};
+use crate::{fmp4, RUNTIME, TsEvent, TsRtmpPushStatus, TsRtmpTicket};
 
 use bytes::Bytes;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
-use std::collections::HashSet;
+use reqwest::Client;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 use voxcore_rtmp::{Amf0Value, RtmpPublisher};
 
 static ACTIVE_PUSH_CANCEL: Lazy<Mutex<Option<watch::Sender<bool>>>> =
     Lazy::new(|| Mutex::new(None));
 static PUSH_STATUS: Lazy<Mutex<TsRtmpPushStatus>> =
     Lazy::new(|| Mutex::new(TsRtmpPushStatus::default()));
+static ACTIVE_URL_QUEUE_TX: Lazy<Mutex<Option<(u32, mpsc::UnboundedSender<UrlQueueCmd>)>>> =
+    Lazy::new(|| Mutex::new(None));
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct UrlSourceSpec {
+    pub item_id: String,
+    #[serde(default)]
+    pub title: String,
+    pub video_urls: Vec<String>,
+    #[serde(default)]
+    pub audio_urls: Vec<String>,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+pub(crate) enum UrlQueueCmd {
+    Switch(UrlSourceSpec),
+    Finish,
+}
+
+/// Switches the currently running URL RTMP push session to a new media item
+/// without tearing down the RTMP publish connection.
+pub fn switch_url_source(cid: u32, spec: UrlSourceSpec) -> bool {
+    let guard = ACTIVE_URL_QUEUE_TX.lock();
+    let Some((active_cid, ref tx)) = *guard else {
+        return false;
+    };
+    if cid != 0 && active_cid != cid {
+        return false;
+    }
+    tx.send(UrlQueueCmd::Switch(spec)).is_ok()
+}
 
 /// Returns a snapshot of the active (or last) RTMP push status.
 pub fn current_status() -> TsRtmpPushStatus {
@@ -38,10 +73,7 @@ fn update_status(f: impl FnOnce(&mut TsRtmpPushStatus)) {
         f(&mut st);
         st.clone()
     };
-    STATE
-        .lock()
-        .pending_events
-        .push_back(TsEvent::RtmpPushState { status: snapshot });
+    crate::emit_event(TsEvent::RtmpPushState { status: snapshot });
 }
 
 /// Records an external-encoder reservation (OBS / FFmpeg) awaiting connection.
@@ -76,6 +108,7 @@ pub fn set_external_status(ticket: &TsRtmpTicket) {
             state: "waiting".into(),
             error: None,
             expires_at_ms,
+            item_id: String::new(),
         };
     });
 }
@@ -92,15 +125,15 @@ pub fn mark_live_if_matching(stream_id: &str) {
         }
     }
     if let Some(status) = changed {
-        STATE
-            .lock()
-            .pending_events
-            .push_back(TsEvent::RtmpPushState { status });
+        crate::emit_event(TsEvent::RtmpPushState { status });
     }
 }
 
 /// Cancels any active local push (and clears external waiting state).
 pub fn cancel_active(reason: &str) {
+    if let Some((_, qtx)) = ACTIVE_URL_QUEUE_TX.lock().take() {
+        let _ = qtx.send(UrlQueueCmd::Finish);
+    }
     if let Some(tx) = ACTIVE_PUSH_CANCEL.lock().take() {
         let _ = tx.send(true);
     }
@@ -118,10 +151,7 @@ pub fn cancel_active(reason: &str) {
         }
     }
     if let Some(status) = changed {
-        STATE
-            .lock()
-            .pending_events
-            .push_back(TsEvent::RtmpPushState { status });
+        crate::emit_event(TsEvent::RtmpPushState { status });
     }
 }
 
@@ -204,6 +234,7 @@ pub fn start_file_push(
             state: "connecting".into(),
             error: None,
             expires_at_ms: 0,
+            item_id: String::new(),
         };
     });
 
@@ -579,14 +610,14 @@ pub(crate) struct ParsedMp4 {
 }
 
 #[derive(Default)]
-struct RawTrack {
-    kind: Option<[u8; 4]>, // b"vide" or b"soun"
-    timescale: u32,
-    duration: u64,
-    width: u32,
-    height: u32,
-    avcc: Option<Vec<u8>>,
-    aac_config: Option<Vec<u8>>,
+pub(crate) struct RawTrack {
+    pub(crate) kind: Option<[u8; 4]>, // b"vide" or b"soun"
+    pub(crate) timescale: u32,
+    pub(crate) duration: u64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) avcc: Option<Vec<u8>>,
+    pub(crate) aac_config: Option<Vec<u8>>,
     stts: Vec<(u32, u32)>,     // (sample_count, sample_delta)
     ctts: Vec<(u32, i32)>,     // (sample_count, sample_offset)
     stss: HashSet<u32>,        // 1-based sync sample numbers
@@ -598,21 +629,21 @@ struct RawTrack {
     chunk_offsets: Vec<u64>,
 }
 
-fn read_u16_be(b: &[u8]) -> Result<u16, String> {
+pub(crate) fn read_u16_be(b: &[u8]) -> Result<u16, String> {
     b.get(0..2)
         .and_then(|s| s.try_into().ok())
         .map(u16::from_be_bytes)
         .ok_or_else(|| "unexpected EOF reading u16".into())
 }
 
-fn read_u32_be(b: &[u8]) -> Result<u32, String> {
+pub(crate) fn read_u32_be(b: &[u8]) -> Result<u32, String> {
     b.get(0..4)
         .and_then(|s| s.try_into().ok())
         .map(u32::from_be_bytes)
         .ok_or_else(|| "unexpected EOF reading u32".into())
 }
 
-fn read_u64_be(b: &[u8]) -> Result<u64, String> {
+pub(crate) fn read_u64_be(b: &[u8]) -> Result<u64, String> {
     b.get(0..8)
         .and_then(|s| s.try_into().ok())
         .map(u64::from_be_bytes)
@@ -725,7 +756,7 @@ pub(crate) fn parse_mp4_file(path: &Path) -> Result<ParsedMp4, String> {
     })
 }
 
-fn iter_boxes(data: &[u8], mut cb: impl FnMut([u8; 4], &[u8]) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn iter_boxes(data: &[u8], mut cb: impl FnMut([u8; 4], &[u8]) -> Result<(), String>) -> Result<(), String> {
     let mut pos = 0usize;
     while pos + 8 <= data.len() {
         let size32 = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
@@ -905,7 +936,7 @@ fn parse_stbl(data: &[u8], trk: &mut RawTrack) -> Result<(), String> {
     })
 }
 
-fn parse_stsd(body: &[u8], trk: &mut RawTrack) -> Result<(), String> {
+pub(crate) fn parse_stsd(body: &[u8], trk: &mut RawTrack) -> Result<(), String> {
     if body.len() < 8 {
         return Ok(());
     }
@@ -967,7 +998,7 @@ fn read_mp4_descr_len(data: &[u8], idx: &mut usize) -> Option<usize> {
     Some(len)
 }
 
-fn parse_esds_asc(body: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn parse_esds_asc(body: &[u8]) -> Option<Vec<u8>> {
     if body.len() < 8 {
         return None;
     }
@@ -1221,6 +1252,701 @@ pub(crate) async fn stream_mp4_file(
     Ok(())
 }
 
+// ─── Persistent URL / DASH RTMP Streamer (with seamless part switching) ─────
+
+/// Starts streaming a remote URL / DASH fMP4 source into the reserved RTMP
+/// ticket, holding the RTMP connection open across `switch_url_source` updates.
+pub fn start_url_push(
+    ticket: TsRtmpTicket,
+    first_source: UrlSourceSpec,
+    on_stopped: Arc<dyn Fn() + Send + Sync>,
+) {
+    cancel_active("replaced");
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    *ACTIVE_PUSH_CANCEL.lock() = Some(cancel_tx);
+
+    let (queue_tx, queue_rx) = mpsc::unbounded_channel();
+    *ACTIVE_URL_QUEUE_TX.lock() = Some((ticket.channel_id, queue_tx));
+
+    let init_title = if !first_source.title.is_empty() {
+        first_source.title.clone()
+    } else {
+        ticket.title.clone().unwrap_or_default()
+    };
+
+    update_status(|st| {
+        *st = TsRtmpPushStatus {
+            active: true,
+            channel_id: ticket.channel_id,
+            stream_id: ticket.stream_id.clone(),
+            title: init_title,
+            file_path: String::new(),
+            file_name: String::new(),
+            rtmp_url: ticket.rtmp_url.clone(),
+            app: ticket.app.clone(),
+            stream_key: ticket.stream_key.clone(),
+            has_password: ticket.has_password,
+            mode: "url".into(),
+            backend: "native_dash".into(),
+            elapsed_ms: 0,
+            duration_ms: first_source.duration_ms,
+            loop_video: false,
+            state: "connecting".into(),
+            error: None,
+            expires_at_ms: 0,
+            item_id: first_source.item_id.clone(),
+        };
+    });
+
+    RUNTIME.spawn(async move {
+        let stream_id = ticket.stream_id.clone();
+        let cid = ticket.channel_id;
+        let res = run_url_push(&ticket, first_source, cancel_rx, queue_rx).await;
+
+        let is_current = PUSH_STATUS.lock().stream_id == stream_id;
+        let cancelled = matches!(&res, Err(e) if e == "cancelled");
+
+        if is_current {
+            ACTIVE_PUSH_CANCEL.lock().take();
+            let mut q_guard = ACTIVE_URL_QUEUE_TX.lock();
+            if matches!(&*q_guard, Some((active_cid, _)) if *active_cid == cid) {
+                *q_guard = None;
+            }
+            drop(q_guard);
+
+            update_status(|st| {
+                if st.stream_id == stream_id {
+                    st.active = false;
+                    match &res {
+                        Ok(()) => {
+                            st.state = "finished".into();
+                            st.error = None;
+                        }
+                        Err(e) if e == "cancelled" => {
+                            st.state = "stopped".into();
+                            st.error = None;
+                        }
+                        Err(e) => {
+                            st.state = "error".into();
+                            st.error = Some(e.clone());
+                        }
+                    }
+                }
+            });
+        }
+
+        if !cancelled {
+            on_stopped();
+        }
+    });
+}
+
+enum ItemOutcome {
+    Finished { last_dts_ms: u64 },
+    SwitchNow { next: UrlSourceSpec, last_dts_ms: u64 },
+}
+
+pub(crate) async fn run_url_push(
+    ticket: &TsRtmpTicket,
+    first_source: UrlSourceSpec,
+    mut cancel_rx: watch::Receiver<bool>,
+    mut queue_rx: mpsc::UnboundedReceiver<UrlQueueCmd>,
+) -> Result<(), String> {
+    let addr = format_rtmp_addr(&ticket.rtmp_host, ticket.rtmp_port);
+    let mut publisher = RtmpPublisher::connect(&addr, &ticket.app, &ticket.stream_key)
+        .await
+        .map_err(|e| format!("RTMP connect failed: {e}"))?;
+
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let mut current = first_source;
+    let mut ts_base_ms = 0u64;
+
+    loop {
+        if *cancel_rx.borrow() {
+            let _ = publisher.close().await;
+            return Err("cancelled".into());
+        }
+
+        let stream_id = ticket.stream_id.clone();
+        let cur_item_id = current.item_id.clone();
+        let cur_title = if !current.title.is_empty() {
+            current.title.clone()
+        } else {
+            ticket.title.clone().unwrap_or_default()
+        };
+        let cur_dur = current.duration_ms;
+
+        update_status(|st| {
+            if st.stream_id == stream_id {
+                st.item_id = cur_item_id.clone();
+                st.title = cur_title.clone();
+                st.duration_ms = cur_dur;
+                st.elapsed_ms = 0;
+                st.state = "live".into();
+                st.error = None;
+            }
+        });
+
+        let item_res = stream_url_item(
+            &client,
+            &mut publisher,
+            ticket,
+            &current,
+            ts_base_ms,
+            &mut cancel_rx,
+            &mut queue_rx,
+        )
+        .await;
+
+        match item_res {
+            Ok(ItemOutcome::SwitchNow { next, last_dts_ms }) => {
+                ts_base_ms = ts_base_ms.saturating_add(last_dts_ms).saturating_add(40);
+                current = next;
+                continue;
+            }
+            Ok(ItemOutcome::Finished { last_dts_ms }) => {
+                ts_base_ms = ts_base_ms.saturating_add(last_dts_ms).saturating_add(40);
+                update_status(|st| {
+                    if st.stream_id == stream_id {
+                        st.state = "awaiting_next".into();
+                    }
+                });
+                crate::emit_event(TsEvent::RtmpPushItemFinished {
+                    channel_id: ticket.channel_id,
+                    stream_id: stream_id.clone(),
+                    item_id: cur_item_id,
+                    ok: true,
+                    error: None,
+                });
+
+                match wait_next_url_source(&mut queue_rx, &mut cancel_rx).await {
+                    Ok(Some(next)) => {
+                        current = next;
+                        continue;
+                    }
+                    Ok(None) => {
+                        let _ = publisher.close().await;
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        let _ = publisher.close().await;
+                        return Err(e);
+                    }
+                }
+            }
+            Err(e) if e == "cancelled" => {
+                let _ = publisher.close().await;
+                return Err("cancelled".into());
+            }
+            Err(e) => {
+                // Report item failure and give the queue controller a chance to
+                // skip to another item (or stop cleanly).
+                crate::emit_event(TsEvent::RtmpPushItemFinished {
+                    channel_id: ticket.channel_id,
+                    stream_id: stream_id.clone(),
+                    item_id: cur_item_id,
+                    ok: false,
+                    error: Some(e.clone()),
+                });
+                update_status(|st| {
+                    if st.stream_id == stream_id {
+                        st.state = "awaiting_next".into();
+                        st.error = Some(e.clone());
+                    }
+                });
+                match wait_next_url_source(&mut queue_rx, &mut cancel_rx).await {
+                    Ok(Some(next)) => {
+                        ts_base_ms = ts_base_ms.saturating_add(1000);
+                        current = next;
+                        continue;
+                    }
+                    Ok(None) => {
+                        let _ = publisher.close().await;
+                        return Err(e);
+                    }
+                    Err(cancel_err) => {
+                        let _ = publisher.close().await;
+                        return Err(cancel_err);
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn wait_next_url_source(
+    queue_rx: &mut mpsc::UnboundedReceiver<UrlQueueCmd>,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<Option<UrlSourceSpec>, String> {
+    let deadline = tokio::time::sleep(Duration::from_secs(15));
+    tokio::pin!(deadline);
+    loop {
+        if *cancel_rx.borrow() {
+            return Err("cancelled".into());
+        }
+        tokio::select! {
+            _ = &mut deadline => return Ok(None),
+            _ = cancel_rx.changed() => {
+                if *cancel_rx.borrow() {
+                    return Err("cancelled".into());
+                }
+            }
+            cmd = queue_rx.recv() => {
+                match cmd {
+                    Some(UrlQueueCmd::Switch(next)) => return Ok(Some(next)),
+                    Some(UrlQueueCmd::Finish) | None => return Ok(None),
+                }
+            }
+        }
+    }
+}
+
+async fn stream_url_item(
+    client: &Client,
+    publisher: &mut RtmpPublisher,
+    ticket: &TsRtmpTicket,
+    source: &UrlSourceSpec,
+    ts_base_ms: u64,
+    cancel_rx: &mut watch::Receiver<bool>,
+    queue_rx: &mut mpsc::UnboundedReceiver<UrlQueueCmd>,
+) -> Result<ItemOutcome, String> {
+    if source.video_urls.is_empty() {
+        return Err("No video URL provided".into());
+    }
+
+    if !source.audio_urls.is_empty() {
+        return stream_dash_dual_item(
+            client,
+            publisher,
+            ticket,
+            source,
+            ts_base_ms,
+            cancel_rx,
+            queue_rx,
+        )
+        .await;
+    }
+
+    stream_single_url_item(
+        client,
+        publisher,
+        ticket,
+        source,
+        ts_base_ms,
+        cancel_rx,
+        queue_rx,
+    )
+    .await
+}
+
+async fn pace_or_switch(
+    start: Instant,
+    target_ms: u64,
+    cancel_rx: &mut watch::Receiver<bool>,
+    queue_rx: &mut mpsc::UnboundedReceiver<UrlQueueCmd>,
+) -> Result<Option<UrlSourceSpec>, String> {
+    let target = start + Duration::from_millis(target_ms);
+    let now = Instant::now();
+    if target <= now {
+        if *cancel_rx.borrow() {
+            return Err("cancelled".into());
+        }
+        while let Ok(cmd) = queue_rx.try_recv() {
+            match cmd {
+                UrlQueueCmd::Switch(next) => return Ok(Some(next)),
+                UrlQueueCmd::Finish => return Err("cancelled".into()),
+            }
+        }
+        return Ok(None);
+    }
+
+    let sleep = tokio::time::sleep(target.duration_since(now));
+    tokio::pin!(sleep);
+    loop {
+        if *cancel_rx.borrow() {
+            return Err("cancelled".into());
+        }
+        tokio::select! {
+            _ = &mut sleep => return Ok(None),
+            _ = cancel_rx.changed() => {
+                if *cancel_rx.borrow() {
+                    return Err("cancelled".into());
+                }
+            }
+            cmd = queue_rx.recv() => {
+                match cmd {
+                    Some(UrlQueueCmd::Switch(next)) => return Ok(Some(next)),
+                    Some(UrlQueueCmd::Finish) => return Err("cancelled".into()),
+                    None => {}
+                }
+            }
+        }
+    }
+}
+
+async fn recv_sample_or_ctrl(
+    rx: &mut mpsc::Receiver<Result<fmp4::DemuxedSample, String>>,
+    cancel_rx: &mut watch::Receiver<bool>,
+    queue_rx: &mut mpsc::UnboundedReceiver<UrlQueueCmd>,
+) -> Result<Result<Option<fmp4::DemuxedSample>, UrlSourceSpec>, String> {
+    loop {
+        if *cancel_rx.borrow() {
+            return Err("cancelled".into());
+        }
+        tokio::select! {
+            item = rx.recv() => {
+                return match item {
+                    Some(Ok(s)) => Ok(Ok(Some(s))),
+                    Some(Err(e)) => Err(e),
+                    None => Ok(Ok(None)),
+                };
+            }
+            _ = cancel_rx.changed() => {
+                if *cancel_rx.borrow() {
+                    return Err("cancelled".into());
+                }
+            }
+            cmd = queue_rx.recv() => {
+                match cmd {
+                    Some(UrlQueueCmd::Switch(next)) => return Ok(Err(next)),
+                    Some(UrlQueueCmd::Finish) => return Err("cancelled".into()),
+                    None => {}
+                }
+            }
+        }
+    }
+}
+
+async fn send_demuxed_sample(
+    publisher: &mut RtmpPublisher,
+    sample: &fmp4::DemuxedSample,
+    ts_base_ms: u64,
+    pkt_buf: &mut Vec<u8>,
+) -> Result<(), String> {
+    let ts_u32 = ts_base_ms.saturating_add(sample.dts_ms) as u32;
+    pkt_buf.clear();
+    if sample.is_video {
+        let frame_type = if sample.is_keyframe { 0x17 } else { 0x27 };
+        let cts = sample.cts_ms.clamp(-0x80_0000, 0x7F_FFFF);
+        pkt_buf.reserve(5 + sample.data.len());
+        pkt_buf.push(frame_type);
+        pkt_buf.push(0x01);
+        pkt_buf.push(((cts >> 16) & 0xFF) as u8);
+        pkt_buf.push(((cts >> 8) & 0xFF) as u8);
+        pkt_buf.push((cts & 0xFF) as u8);
+        pkt_buf.extend_from_slice(&sample.data);
+        publisher
+            .send_video(ts_u32, Bytes::copy_from_slice(pkt_buf))
+            .await
+            .map_err(|e| format!("RTMP send video failed: {e}"))
+    } else {
+        pkt_buf.reserve(2 + sample.data.len());
+        pkt_buf.push(0xAF);
+        pkt_buf.push(0x01);
+        pkt_buf.extend_from_slice(&sample.data);
+        publisher
+            .send_audio(ts_u32, Bytes::copy_from_slice(pkt_buf))
+            .await
+            .map_err(|e| format!("RTMP send audio failed: {e}"))
+    }
+}
+
+async fn stream_dash_dual_item(
+    client: &Client,
+    publisher: &mut RtmpPublisher,
+    ticket: &TsRtmpTicket,
+    source: &UrlSourceSpec,
+    ts_base_ms: u64,
+    cancel_rx: &mut watch::Receiver<bool>,
+    queue_rx: &mut mpsc::UnboundedReceiver<UrlQueueCmd>,
+) -> Result<ItemOutcome, String> {
+    let (item_cancel_tx, item_cancel_rx) = watch::channel(false);
+    // Propagate global cancel into item_cancel_tx.
+    let mut global_cancel_watch = cancel_rx.clone();
+    let item_cancel_fwd = item_cancel_tx.clone();
+    let cancel_bridge = tokio::spawn(async move {
+        while global_cancel_watch.changed().await.is_ok() {
+            if *global_cancel_watch.borrow() {
+                let _ = item_cancel_fwd.send(true);
+                break;
+            }
+        }
+    });
+
+    let (v_init_tx, v_init_rx) = oneshot::channel();
+    let (a_init_tx, a_init_rx) = oneshot::channel();
+    let (v_tx, mut v_rx) = mpsc::channel(64);
+    let (a_tx, mut a_rx) = mpsc::channel(64);
+
+    let v_task = tokio::spawn(fmp4::stream_fmp4_track(
+        client.clone(),
+        source.video_urls.clone(),
+        source.headers.clone(),
+        v_init_tx,
+        v_tx,
+        item_cancel_rx.clone(),
+    ));
+    let a_task = tokio::spawn(fmp4::stream_fmp4_track(
+        client.clone(),
+        source.audio_urls.clone(),
+        source.headers.clone(),
+        a_init_tx,
+        a_tx,
+        item_cancel_rx,
+    ));
+
+    let v_init = tokio::select! {
+        res = v_init_rx => res.map_err(|_| "Video init channel closed".to_string())??,
+        _ = cancel_rx.changed() => {
+            let _ = item_cancel_tx.send(true);
+            cancel_bridge.abort();
+            let _ = v_task.await;
+            let _ = a_task.await;
+            return Err("cancelled".into());
+        }
+        cmd = queue_rx.recv() => {
+            if let Some(UrlQueueCmd::Switch(next)) = cmd {
+                let _ = item_cancel_tx.send(true);
+                cancel_bridge.abort();
+                let _ = v_task.await;
+                let _ = a_task.await;
+                return Ok(ItemOutcome::SwitchNow { next, last_dts_ms: 0 });
+            }
+            let _ = item_cancel_tx.send(true);
+            cancel_bridge.abort();
+            let _ = v_task.await;
+            let _ = a_task.await;
+            return Err("cancelled".into());
+        }
+    };
+    let a_init = tokio::select! {
+        res = a_init_rx => res.map_err(|_| "Audio init channel closed".to_string())??,
+        _ = cancel_rx.changed() => {
+            let _ = item_cancel_tx.send(true);
+            cancel_bridge.abort();
+            let _ = v_task.await;
+            let _ = a_task.await;
+            return Err("cancelled".into());
+        }
+        cmd = queue_rx.recv() => {
+            if let Some(UrlQueueCmd::Switch(next)) = cmd {
+                let _ = item_cancel_tx.send(true);
+                cancel_bridge.abort();
+                let _ = v_task.await;
+                let _ = a_task.await;
+                return Ok(ItemOutcome::SwitchNow { next, last_dts_ms: 0 });
+            }
+            let _ = item_cancel_tx.send(true);
+            cancel_bridge.abort();
+            let _ = v_task.await;
+            let _ = a_task.await;
+            return Err("cancelled".into());
+        }
+    };
+
+    let meta_props = vec![
+        ("width".into(), Amf0Value::Number(v_init.width as f64)),
+        ("height".into(), Amf0Value::Number(v_init.height as f64)),
+        ("videocodecid".into(), Amf0Value::Number(7.0)),
+        ("audiocodecid".into(), Amf0Value::Number(10.0)),
+    ];
+    publisher
+        .send_metadata(meta_props)
+        .await
+        .map_err(|e| format!("RTMP metadata failed: {e}"))?;
+    publisher
+        .send_video(ts_base_ms as u32, Bytes::from(v_init.seq_header))
+        .await
+        .map_err(|e| format!("RTMP video seq header failed: {e}"))?;
+    publisher
+        .send_audio(ts_base_ms as u32, Bytes::from(a_init.seq_header))
+        .await
+        .map_err(|e| format!("RTMP audio seq header failed: {e}"))?;
+
+    let stream_id = ticket.stream_id.clone();
+    let item_start = Instant::now();
+    let mut last_progress = Instant::now();
+    let mut last_dts_ms = 0u64;
+    let mut pkt_buf = Vec::new();
+
+    let mut next_v: Option<fmp4::DemuxedSample> = None;
+    let mut next_a: Option<fmp4::DemuxedSample> = None;
+    let mut v_eof = false;
+    let mut a_eof = false;
+
+    let outcome = loop {
+        if next_v.is_none() && !v_eof {
+            match recv_sample_or_ctrl(&mut v_rx, cancel_rx, queue_rx).await? {
+                Ok(Some(s)) => next_v = Some(s),
+                Ok(None) => v_eof = true,
+                Err(next) => break ItemOutcome::SwitchNow { next, last_dts_ms },
+            }
+        }
+        if next_a.is_none() && !a_eof {
+            match recv_sample_or_ctrl(&mut a_rx, cancel_rx, queue_rx).await? {
+                Ok(Some(s)) => next_a = Some(s),
+                Ok(None) => a_eof = true,
+                Err(next) => break ItemOutcome::SwitchNow { next, last_dts_ms },
+            }
+        }
+
+        let chosen = match (&next_v, &next_a) {
+            (Some(v), Some(a)) => {
+                if v.dts_ms <= a.dts_ms {
+                    next_v.take().unwrap()
+                } else {
+                    next_a.take().unwrap()
+                }
+            }
+            (Some(_), None) => next_v.take().unwrap(),
+            (None, Some(_)) => next_a.take().unwrap(),
+            (None, None) => break ItemOutcome::Finished { last_dts_ms },
+        };
+
+        if let Some(next) = pace_or_switch(item_start, chosen.dts_ms, cancel_rx, queue_rx).await? {
+            break ItemOutcome::SwitchNow { next, last_dts_ms };
+        }
+        last_dts_ms = last_dts_ms.max(chosen.dts_ms);
+        send_demuxed_sample(publisher, &chosen, ts_base_ms, &mut pkt_buf).await?;
+
+        if last_progress.elapsed() >= Duration::from_millis(500) {
+            last_progress = Instant::now();
+            let pos = chosen.dts_ms;
+            update_status(|st| {
+                if st.stream_id == stream_id {
+                    st.elapsed_ms = pos;
+                }
+            });
+        }
+    };
+
+    let _ = item_cancel_tx.send(true);
+    cancel_bridge.abort();
+    let _ = v_task.await;
+    let _ = a_task.await;
+    Ok(outcome)
+}
+
+async fn stream_single_url_item(
+    client: &Client,
+    publisher: &mut RtmpPublisher,
+    ticket: &TsRtmpTicket,
+    source: &UrlSourceSpec,
+    ts_base_ms: u64,
+    cancel_rx: &mut watch::Receiver<bool>,
+    queue_rx: &mut mpsc::UnboundedReceiver<UrlQueueCmd>,
+) -> Result<ItemOutcome, String> {
+    let mut reader = fmp4::ResumableHttpReader::new(
+        client.clone(),
+        source.video_urls.clone(),
+        &source.headers,
+    )?;
+    let prefix = reader.peek_prefix(12, cancel_rx).await?.to_vec();
+    if prefix.len() >= 4 && &prefix[..4] == b"FLV\x01" {
+        return Err("Remote FLV streaming requires a progressive MP4 or DASH stream".into());
+    }
+
+    // Download progressive MP4 (durl fallback) to a temp file and stream via
+    // our existing MP4 demuxer onto the persistent RTMP publisher.
+    let bytes = reader.read_all_remaining(cancel_rx).await?;
+    let tmp_path = std::env::temp_dir().join(format!(
+        "univox_url_{}.mp4",
+        voxcore_proto::random_token(8)
+    ));
+    std::fs::write(&tmp_path, &bytes)
+        .map_err(|e| format!("Failed to write temp MP4: {e}"))?;
+    let parsed_res = parse_mp4_file(&tmp_path);
+    let parsed = match parsed_res {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+    };
+
+    let stream_id = ticket.stream_id.clone();
+    update_status(|st| {
+        if st.stream_id == stream_id {
+            st.backend = "native_mp4_url".into();
+            if st.duration_ms == 0 {
+                st.duration_ms = parsed.duration_ms;
+            }
+        }
+    });
+
+    let mut meta_props = vec![
+        ("width".into(), Amf0Value::Number(parsed.width as f64)),
+        ("height".into(), Amf0Value::Number(parsed.height as f64)),
+        ("videocodecid".into(), Amf0Value::Number(7.0)),
+    ];
+    if parsed.audio_seq_header.is_some() {
+        meta_props.push(("audiocodecid".into(), Amf0Value::Number(10.0)));
+    }
+    publisher
+        .send_metadata(meta_props)
+        .await
+        .map_err(|e| format!("RTMP metadata failed: {e}"))?;
+    publisher
+        .send_video(ts_base_ms as u32, parsed.video_seq_header.clone())
+        .await
+        .map_err(|e| format!("RTMP video seq header failed: {e}"))?;
+    if let Some(ref aseq) = parsed.audio_seq_header {
+        publisher
+            .send_audio(ts_base_ms as u32, aseq.clone())
+            .await
+            .map_err(|e| format!("RTMP audio seq header failed: {e}"))?;
+    }
+
+    let mut file = File::open(&tmp_path).map_err(|e| format!("open temp mp4: {e}"))?;
+    let mut raw_buf = Vec::new();
+    let mut pkt_buf = Vec::new();
+    let item_start = Instant::now();
+    let mut last_progress = Instant::now();
+    let mut last_dts_ms = 0u64;
+
+    let mut outcome = ItemOutcome::Finished { last_dts_ms: 0 };
+    for s in &parsed.samples {
+        if let Some(next) = pace_or_switch(item_start, s.dts_ms, cancel_rx, queue_rx).await? {
+            outcome = ItemOutcome::SwitchNow { next, last_dts_ms };
+            break;
+        }
+        file.seek(SeekFrom::Start(s.offset))
+            .map_err(|e| format!("seek mp4 sample: {e}"))?;
+        raw_buf.resize(s.size as usize, 0);
+        file.read_exact(&mut raw_buf)
+            .map_err(|e| format!("read mp4 sample: {e}"))?;
+
+        let sample = fmp4::DemuxedSample {
+            is_video: s.is_video,
+            is_keyframe: s.is_keyframe,
+            dts_ms: s.dts_ms,
+            cts_ms: s.cts_ms,
+            data: Bytes::copy_from_slice(&raw_buf),
+        };
+        send_demuxed_sample(publisher, &sample, ts_base_ms, &mut pkt_buf).await?;
+        last_dts_ms = last_dts_ms.max(s.dts_ms);
+
+        if last_progress.elapsed() >= Duration::from_millis(500) {
+            last_progress = Instant::now();
+            let pos = s.dts_ms;
+            update_status(|st| {
+                if st.stream_id == stream_id {
+                    st.elapsed_ms = pos;
+                }
+            });
+        }
+        outcome = ItemOutcome::Finished { last_dts_ms };
+    }
+
+    drop(file);
+    let _ = std::fs::remove_file(&tmp_path);
+    Ok(outcome)
+}
+
 async fn pace_wait(
     start: Instant,
     target_ms: u64,
@@ -1240,6 +1966,7 @@ async fn pace_wait(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::STATE;
     use async_trait::async_trait;
     use std::io::Write;
     use voxcore_rtmp::{MediaKind, PlayGrant, PublishGrant, RtmpAuthHandler, RtmpServer, RtmpSubscriber, StreamHub};
@@ -1556,6 +2283,164 @@ mod tests {
 
         push_task.await.unwrap().unwrap();
         let _ = std::fs::remove_file(&path);
+        srv.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn streams_synthetic_fmp4_dash_and_switches_seamlessly_over_rtmp() {
+        let _state_guard = crate::TEST_STATE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use crate::fmp4::test_helpers::*;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let mut p1_v = build_fmp4_video_init();
+        p1_v.extend_from_slice(&build_fmp4_video_fragment(0, 1));
+        let mut p1_a = build_fmp4_audio_init();
+        p1_a.extend_from_slice(&build_fmp4_audio_fragment(0, 1));
+
+        let mut p2_v = build_fmp4_video_init();
+        p2_v.extend_from_slice(&build_fmp4_video_fragment(1000, 1));
+        let mut p2_a = build_fmp4_audio_init();
+        p2_a.extend_from_slice(&build_fmp4_audio_fragment(0, 1));
+
+        let http_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let http_addr = http_listener.local_addr().unwrap();
+
+        let http_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = http_listener.accept().await else {
+                    break;
+                };
+                let (p1v, p1a, p2v, p2a) = (p1_v.clone(), p1_a.clone(), p2_v.clone(), p2_a.clone());
+                tokio::spawn(async move {
+                    let mut req_buf = [0u8; 2048];
+                    let n = sock.read(&mut req_buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&req_buf[..n]);
+                    let path = req.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("/");
+                    let body: &[u8] = match path {
+                        "/p1_v.m4s" => &p1v,
+                        "/p1_a.m4s" => &p1a,
+                        "/p2_v.m4s" => &p2v,
+                        "/p2_a.m4s" => &p2a,
+                        _ => b"",
+                    };
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(hdr.as_bytes()).await;
+                    let _ = sock.write_all(body).await;
+                });
+            }
+        });
+
+        let hub = Arc::new(StreamHub::new());
+        let srv = RtmpServer::bind("127.0.0.1:0", Arc::new(TestRtmpAuth { hub: Arc::clone(&hub) }))
+            .await
+            .unwrap();
+        let rtmp_addr = srv.local_addr();
+
+        let ticket = TsRtmpTicket {
+            stream_id: "s_mp4".into(),
+            channel_id: 1,
+            app: "live".into(),
+            stream_key: "pub_mp4".into(),
+            rtmp_host: rtmp_addr.ip().to_string(),
+            rtmp_port: rtmp_addr.port(),
+            rtmp_url: format!("rtmp://{}/live/pub_mp4", rtmp_addr),
+            has_password: false,
+            publisher_id: Some(1),
+            publisher_nickname: Some("Tester".into()),
+            title: Some("BiliDash".into()),
+            expires_in_secs: 300,
+        };
+
+        let p1_spec = UrlSourceSpec {
+            item_id: "p1".into(),
+            title: "Part 1".into(),
+            video_urls: vec![format!("http://{}/p1_v.m4s", http_addr)],
+            audio_urls: vec![format!("http://{}/p1_a.m4s", http_addr)],
+            headers: HashMap::new(),
+            duration_ms: 100,
+        };
+        let p2_spec = UrlSourceSpec {
+            item_id: "p2".into(),
+            title: "Part 2".into(),
+            video_urls: vec![format!("http://{}/p2_v.m4s", http_addr)],
+            audio_urls: vec![format!("http://{}/p2_a.m4s", http_addr)],
+            headers: HashMap::new(),
+            duration_ms: 100,
+        };
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (queue_tx, queue_rx) = mpsc::unbounded_channel();
+        STATE.lock().pending_events.clear();
+
+        let push_task = tokio::spawn(async move {
+            run_url_push(&ticket, p1_spec, cancel_rx, queue_rx).await
+        });
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let mut sub = RtmpSubscriber::connect(&rtmp_addr.to_string(), "live", "play_mp4")
+            .await
+            .unwrap();
+
+        // Wait until P1 emits RtmpPushItemFinished, then immediately switch to P2
+        // on the SAME RtmpPublisher connection.
+        let mut p1_done = false;
+        for _ in 0..40 {
+            let evs: Vec<TsEvent> = STATE.lock().pending_events.drain(..).collect();
+            if evs.iter().any(|e| matches!(
+                e,
+                TsEvent::RtmpPushItemFinished { item_id, ok: true, .. } if item_id == "p1"
+            )) {
+                p1_done = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(p1_done, "P1 must emit rtmp_push_item_finished");
+
+        queue_tx.send(UrlQueueCmd::Switch(p2_spec)).unwrap();
+
+        let mut p2_done = false;
+        for _ in 0..40 {
+            let evs: Vec<TsEvent> = STATE.lock().pending_events.drain(..).collect();
+            if evs.iter().any(|e| matches!(
+                e,
+                TsEvent::RtmpPushItemFinished { item_id, ok: true, .. } if item_id == "p2"
+            )) {
+                p2_done = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(p2_done, "P2 must finish seamlessly on the same connection");
+        queue_tx.send(UrlQueueCmd::Finish).unwrap();
+
+        // Verify the single subscriber received frames from BOTH parts (at least 2 metadata frames + video + audio).
+        let mut meta_count = 0;
+        let mut video_count = 0;
+        let mut audio_count = 0;
+        while let Ok(Ok(Some(f))) = tokio::time::timeout(Duration::from_millis(250), sub.next_frame()).await {
+            match f.kind {
+                MediaKind::Metadata => meta_count += 1,
+                MediaKind::Video => video_count += 1,
+                MediaKind::Audio => audio_count += 1,
+            }
+        }
+        assert!(meta_count >= 2, "expected >=2 metadata frames across switch, got {meta_count}");
+        assert!(video_count >= 4, "expected >=4 video frames across switch, got {video_count}");
+        assert!(audio_count >= 4, "expected >=4 audio frames across switch, got {audio_count}");
+
+        let _ = cancel_tx.send(true);
+        let _ = push_task.await;
+        http_task.abort();
         srv.shutdown().await;
     }
 }

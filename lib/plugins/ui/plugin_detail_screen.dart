@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/generated/app_localizations.dart';
+import '../../models/ts_state.dart';
 import '../plugin_manager.dart';
+import '../plugin_manifest.dart';
 import '../plugin_native_bridge.dart';
+import 'plugin_panel_screen.dart';
 import 'plugin_permission_dialog.dart';
 import 'plugin_settings_form.dart';
 
@@ -137,6 +140,28 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
                         ),
                       ),
                     ],
+                    if (m.panelAction != null &&
+                        plugin.enabled &&
+                        plugin.loaded) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.open_in_new, size: 17),
+                          label: Text(al.pluginOpenPanel),
+                          onPressed: () {
+                            final conn = ref.read(tsConnectionProvider);
+                            notifier.invokeUiAction(m.id, m.panelAction!, {
+                              'offline': !conn.connected,
+                              'protocol': conn.activeProtocol.wireValue,
+                            });
+                            final wide =
+                                MediaQuery.sizeOf(context).width >= 720;
+                            showPluginPanel(context, asDialog: wide);
+                          },
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -182,12 +207,32 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
                               ),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(
-                                  '${perm.wireName} — ${localizedPermissionDescription(al, perm)}',
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12.5,
-                                  ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${perm.wireName} — ${localizedPermissionDescription(al, perm)}',
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                    if (perm == PluginPermission.network)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          m.allowedHosts.isEmpty
+                                              ? al.pluginAllowedHostsAny
+                                              : al.pluginAllowedHostsList(
+                                                  m.allowedHosts.join(', '),
+                                                ),
+                                          style: const TextStyle(
+                                            color: Colors.orangeAccent,
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
                             ],

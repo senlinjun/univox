@@ -1,5 +1,6 @@
 mod agc;
 mod api;
+mod fmp4;
 mod mic_pipeline;
 pub mod plugin;
 mod recording;
@@ -172,6 +173,17 @@ pub enum Command {
         file_path: String,
         loop_video: bool,
         token: String,
+    },
+    RtmpPublishUrl {
+        cid: u64,
+        title: String,
+        password: Option<String>,
+        spec_json: String,
+        token: String,
+    },
+    RtmpSwitchUrl {
+        cid: u64,
+        spec_json: String,
     },
     RtmpPlayInit {
         cid: u64,
@@ -394,6 +406,14 @@ pub enum TsEvent {
     },
     #[serde(rename = "rtmp_push_state")]
     RtmpPushState { status: TsRtmpPushStatus },
+    #[serde(rename = "rtmp_push_item_finished")]
+    RtmpPushItemFinished {
+        channel_id: u32,
+        stream_id: String,
+        item_id: String,
+        ok: bool,
+        error: Option<String>,
+    },
     #[serde(rename = "plugin_host_call")]
     PluginHostCall {
         plugin_id: String,
@@ -481,6 +501,8 @@ pub struct TsRtmpPushStatus {
     pub state: String,
     pub error: Option<String>,
     pub expires_at_ms: u64,
+    #[serde(default)]
+    pub item_id: String,
 }
 
 impl Default for TsRtmpPushStatus {
@@ -504,6 +526,7 @@ impl Default for TsRtmpPushStatus {
             state: "idle".to_string(),
             error: None,
             expires_at_ms: 0,
+            item_id: String::new(),
         }
     }
 }
@@ -1055,6 +1078,8 @@ pub(crate) fn emit_event(ev: TsEvent) {
 }
 
 pub static STATE: Lazy<Mutex<TsConnection>> = Lazy::new(|| Mutex::new(TsConnection::new()));
+#[cfg(test)]
+pub(crate) static TEST_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub static PANIC_LOG: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
 
 /// cpal stream (Send-safe wrapper). Drop to stop audio playback.

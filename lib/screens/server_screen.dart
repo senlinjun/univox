@@ -20,6 +20,8 @@ import '../models/ts_state.dart';
 import '../plugins/plugin_manager.dart';
 import '../plugins/ui/plugin_icon_resolver.dart';
 import '../plugins/ui/plugin_manager_screen.dart';
+import '../plugins/ui/plugin_panel_controller.dart';
+import '../plugins/ui/plugin_panel_screen.dart';
 import '../screens/file_manager_screen.dart';
 import '../screens/rtmp_player_screen.dart';
 import '../services/avatar_cache.dart';
@@ -272,6 +274,16 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       if (next == null || next.isEmpty || !mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(next)));
       ref.read(tsConnectionProvider.notifier).clearPluginToast();
+    });
+    ref.listen(pluginPanelProvider.select((s) => s.openGeneration), (
+      prev,
+      next,
+    ) {
+      if (next == prev || next == 0 || !mounted) return;
+      final panel = ref.read(pluginPanelProvider);
+      if (!panel.open) return;
+      final wide = MediaQuery.sizeOf(context).width >= kAdaptiveDialogMinWidth;
+      showPluginPanel(context, asDialog: wide);
     });
     final connNotifier = ref.read(tsConnectionProvider.notifier);
     final pluginState = ref.watch(pluginManagerProvider);
@@ -750,7 +762,11 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                                                   ? push.title
                                                   : al.rtmpLiveBadge)
                                             : al.rtmpExternalPublishing)
-                                      : al.rtmpStreamingFile(push.fileName),
+                                      : (push.title.isNotEmpty
+                                            ? push.title
+                                            : al.rtmpStreamingFile(
+                                                push.fileName,
+                                              )),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: GraphiteType.moduleHead(fontSize: 14),
@@ -814,6 +830,44 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                                 );
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text(al.rtmpCopied)),
+                                );
+                              },
+                            ),
+                          if (push.mode == 'url')
+                            Builder(
+                              builder: (ctx) {
+                                final ownerId = ref.read(
+                                  pluginPanelProvider.select(
+                                    (s) => s.lastPanelPluginId,
+                                  ),
+                                );
+                                final plugin = ownerId != null
+                                    ? ref
+                                          .read(pluginManagerProvider)
+                                          .byId(ownerId)
+                                    : null;
+                                if (plugin == null ||
+                                    !plugin.enabled ||
+                                    !plugin.loaded ||
+                                    plugin.manifest.panelAction == null) {
+                                  return const SizedBox.shrink();
+                                }
+                                return IconButton(
+                                  tooltip: plugin.manifest.name,
+                                  icon: const Icon(Icons.open_in_new, size: 18),
+                                  color: GraphiteColors.teal,
+                                  onPressed: () {
+                                    ref
+                                        .read(pluginManagerProvider.notifier)
+                                        .invokeUiAction(
+                                          plugin.manifest.id,
+                                          plugin.manifest.panelAction!,
+                                          {
+                                            'protocol':
+                                                conn.activeProtocol.wireValue,
+                                          },
+                                        );
+                                  },
                                 );
                               },
                             ),

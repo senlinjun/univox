@@ -1529,4 +1529,28 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pluginPermStorage =>
       'Store private files inside the plugin directory';
+
+  @override
+  String get pluginPermNetwork => 'Make outbound HTTP/HTTPS network requests';
+
+  @override
+  String get pluginPermRtmpPublish =>
+      'Publish remote video streams to VoxCore channels';
+
+  @override
+  String get pluginAllowedHostsAny => 'Allowed hosts: Any host';
+
+  @override
+  String pluginAllowedHostsList(String hosts) {
+    return 'Allowed hosts: $hosts';
+  }
+
+  @override
+  String get pluginOpenPanel => 'Open plugin panel';
+
+  @override
+  String get pluginCopiedText => 'Copied to clipboard';
+
+  @override
+  String get pluginPanelClose => 'Close';
 }

@@ -117,6 +117,7 @@ class RtmpPushStatus {
   final String state;
   final String? error;
   final int expiresAtMs;
+  final String itemId;
 
   const RtmpPushStatus({
     required this.active,
@@ -137,6 +138,7 @@ class RtmpPushStatus {
     required this.state,
     this.error,
     this.expiresAtMs = 0,
+    this.itemId = '',
   });
 
   static const RtmpPushStatus inactive = RtmpPushStatus(
@@ -157,6 +159,7 @@ class RtmpPushStatus {
     loopVideo: false,
     state: 'idle',
     expiresAtMs: 0,
+    itemId: '',
   );
 
   bool get isStarting => active && state == 'starting';
@@ -208,8 +211,26 @@ class RtmpPushStatus {
       state: (json['state'] as String?) ?? 'idle',
       error: json['error'] as String?,
       expiresAtMs: (json['expires_at_ms'] as num?)?.toInt() ?? 0,
+      itemId: (json['item_id'] as String?) ?? '',
     );
   }
+}
+
+/// Broadcast notification emitted when an item in an RTMP URL push finishes.
+class RtmpPushItemFinishedEvent {
+  final int channelId;
+  final String streamId;
+  final String itemId;
+  final bool ok;
+  final String? error;
+
+  const RtmpPushItemFinishedEvent({
+    required this.channelId,
+    required this.streamId,
+    required this.itemId,
+    required this.ok,
+    this.error,
+  });
 }
 
 /// Broadcast notification emitted when an active RTMP stream ends.

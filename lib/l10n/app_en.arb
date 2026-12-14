@@ -740,5 +740,17 @@
   "pluginPermAudioSfx": "Play local WAV sound effects",
   "pluginPermAudioInject": "Broadcast WAV audio clips into voice channels",
   "pluginPermAudioDsp": "Process live microphone and playback audio streams",
-  "pluginPermStorage": "Store private files inside the plugin directory"
+  "pluginPermStorage": "Store private files inside the plugin directory",
+  "pluginPermNetwork": "Make outbound HTTP/HTTPS network requests",
+  "pluginPermRtmpPublish": "Publish remote video streams to VoxCore channels",
+  "pluginAllowedHostsAny": "Allowed hosts: Any host",
+  "pluginAllowedHostsList": "Allowed hosts: {hosts}",
+  "@pluginAllowedHostsList": {
+    "placeholders": {
+      "hosts": { "type": "String" }
+    }
+  },
+  "pluginOpenPanel": "Open plugin panel",
+  "pluginCopiedText": "Copied to clipboard",
+  "pluginPanelClose": "Close"
 }

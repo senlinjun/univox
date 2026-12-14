@@ -9,6 +9,7 @@ import 'plugin_manifest.dart';
 import 'plugin_native_bridge.dart';
 import 'plugin_package_store.dart';
 import 'ts_native_plugin_bridge.dart';
+import 'ui/plugin_panel_controller.dart';
 
 class PluginRecord {
   final PluginManifest manifest;
@@ -247,6 +248,7 @@ class PluginManagerNotifier extends Notifier<PluginManagerState> {
       permissions: manifest.permissions.map((p) => p.wireName).toList(),
       protocols: manifest.protocols,
       config: config,
+      allowedHosts: manifest.allowedHosts,
     );
   }
 
@@ -528,6 +530,7 @@ class PluginManagerNotifier extends Notifier<PluginManagerState> {
           'conversation': conversation,
           'protocol': activeProtocol,
         });
+        pollPluginUiEvents();
         if (!res.ok && res.error != null) {
           onSystemMessage(conversation, '/$cmdName error: ${res.error}');
         }
@@ -542,10 +545,37 @@ class PluginManagerNotifier extends Notifier<PluginManagerState> {
     String actionId,
     Map<String, dynamic> payload,
   ) {
-    return _bridge.invokeHook(pluginId, 'ui_action', {
+    final res = _bridge.invokeHook(pluginId, 'ui_action', {
       'action_id': actionId,
       ...payload,
     });
+    pollPluginUiEvents();
+    return res;
+  }
+
+  PluginInvokeResult invokeUiEvent(
+    String pluginId,
+    Map<String, dynamic> event,
+  ) {
+    final res = _bridge.invokeHook(pluginId, 'ui_event', event);
+    pollPluginUiEvents();
+    return res;
+  }
+
+  void pollPluginUiEvents() {
+    List<Map<String, dynamic>> events;
+    try {
+      events = _bridge.pollUiEvents();
+    } catch (_) {
+      return;
+    }
+    if (events.isEmpty) return;
+    final panelCtrl = ref.read(pluginPanelProvider.notifier);
+    for (final ev in events) {
+      final pid = ev['plugin_id'] as String? ?? '';
+      final pluginName = state.byId(pid)?.manifest.name ?? pid;
+      panelCtrl.handleUiEvent(ev, pluginName: pluginName);
+    }
   }
 
   List<PluginLogEntry> getLogs(String id) => _bridge.getLogs(id);

@@ -1492,4 +1492,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pluginPermStorage => '在插件私有目录读写文件';
+
+  @override
+  String get pluginPermNetwork => '发起外部 HTTP/HTTPS 网络请求';
+
+  @override
+  String get pluginPermRtmpPublish => '向 VoxCore 频道推送远程视频流';
+
+  @override
+  String get pluginAllowedHostsAny => '允许访问域名：任意网络地址';
+
+  @override
+  String pluginAllowedHostsList(String hosts) {
+    return '允许访问域名：$hosts';
+  }
+
+  @override
+  String get pluginOpenPanel => '打开插件面板';
+
+  @override
+  String get pluginCopiedText => '已复制到剪贴板';
+
+  @override
+  String get pluginPanelClose => '关闭';
 }

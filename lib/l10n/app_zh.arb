@@ -613,5 +613,12 @@
   "pluginPermAudioSfx": "在本地播放 WAV 音效",
   "pluginPermAudioInject": "向当前语音频道播送 WAV 音频",
   "pluginPermAudioDsp": "实时处理麦克风与播放音频流（变声/滤波）",
-  "pluginPermStorage": "在插件私有目录读写文件"
+  "pluginPermStorage": "在插件私有目录读写文件",
+  "pluginPermNetwork": "发起外部 HTTP/HTTPS 网络请求",
+  "pluginPermRtmpPublish": "向 VoxCore 频道推送远程视频流",
+  "pluginAllowedHostsAny": "允许访问域名：任意网络地址",
+  "pluginAllowedHostsList": "允许访问域名：{hosts}",
+  "pluginOpenPanel": "打开插件面板",
+  "pluginCopiedText": "已复制到剪贴板",
+  "pluginPanelClose": "关闭"
 }

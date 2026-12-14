@@ -8,7 +8,9 @@ enum PluginPermission {
   audioSfx('audio.sfx', isElevated: false),
   audioInject('audio.inject', isElevated: false),
   audioDsp('audio.dsp', isElevated: true),
-  storage('storage', isElevated: false);
+  storage('storage', isElevated: false),
+  network('network', isElevated: true),
+  rtmpPublish('rtmp.publish', isElevated: false);
 
   final String wireName;
   final bool isElevated;
@@ -276,6 +278,8 @@ class PluginManifest {
   final String? minAppVersion;
   final List<String> protocols;
   final List<PluginPermission> permissions;
+  final List<String> allowedHosts;
+  final String? panelAction;
   final List<PluginSettingField> settings;
   final List<PluginCommandContribution> commands;
   final List<PluginUiActionContribution> toolbarActions;
@@ -293,6 +297,8 @@ class PluginManifest {
     this.minAppVersion,
     this.protocols = const ['*'],
     this.permissions = const [],
+    this.allowedHosts = const [],
+    this.panelAction,
     this.settings = const [],
     this.commands = const [],
     this.toolbarActions = const [],
@@ -391,6 +397,38 @@ class PluginManifest {
       throw const PluginManifestException('permissions must be a list');
     }
 
+    final allowedHosts = <String>[];
+    final rawHosts = json['allowed_hosts'];
+    if (rawHosts is List) {
+      for (final h in rawHosts) {
+        if (h is! String) {
+          throw PluginManifestException('Invalid allowed_hosts entry: $h');
+        }
+        final trimmed = h.trim().toLowerCase();
+        if (trimmed.isEmpty ||
+            trimmed.contains('/') ||
+            trimmed.contains(':') ||
+            trimmed.contains(' ')) {
+          throw PluginManifestException('Invalid allowed_hosts entry: $h');
+        }
+        if (!allowedHosts.contains(trimmed)) {
+          allowedHosts.add(trimmed);
+        }
+      }
+    } else if (rawHosts != null) {
+      throw const PluginManifestException('allowed_hosts must be a list');
+    }
+
+    final rawPanelAction = json['panel_action'];
+    String? panelAction;
+    if (rawPanelAction != null) {
+      if (rawPanelAction is! String ||
+          !RegExp(r'^[a-zA-Z0-9._-]{1,48}$').hasMatch(rawPanelAction)) {
+        throw PluginManifestException('Invalid panel_action: $rawPanelAction');
+      }
+      panelAction = rawPanelAction;
+    }
+
     final settings = <PluginSettingField>[];
     final rawSettings = json['settings'];
     if (rawSettings is List) {
@@ -434,6 +472,8 @@ class PluginManifest {
       minAppVersion: json['min_app_version'] as String?,
       protocols: protocols,
       permissions: permissions,
+      allowedHosts: allowedHosts,
+      panelAction: panelAction,
       settings: settings,
       commands: commands,
       toolbarActions: parseActions(json['toolbar_actions']),

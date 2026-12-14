@@ -12,19 +12,28 @@
 //! - Sandboxed `univox.require(relPath)` for multi-file `.js` plugins with caching and cycle detection
 
 use crate::plugin::dsp::{self, DspNodeConfig, DspTarget};
-use crate::plugin::{enqueue_timer_fired, push_log};
+use crate::plugin::{
+    enqueue_http_resolved, enqueue_timer_fired, push_log, push_ui_event, HttpResponsePayload,
+};
 use crate::vad::FRAME;
 use crate::{
     protocol_capabilities, AUDIO_INJECT_GEN, COMMAND_TX, CONNECTION_GENERATION,
     ENTRY_SOUND_PLAYING, RUNTIME, STATE,
 };
+use hmac::{Hmac, Mac};
+use md5::{Digest as Md5Digest, Md5};
+use once_cell::sync::Lazy;
 use parking_lot::Mutex;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION, SET_COOKIE};
+use reqwest::redirect::Policy;
+use reqwest::{Client, Method, Url};
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Opt;
 use rquickjs::{
     Array, CatchResultExt, CaughtError, Context, Ctx, Error as JsError, Exception, Function,
     JsLifetime, Object, Runtime, Value,
 };
+use sha2::Sha256;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -36,16 +45,28 @@ pub const JS_MEM_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 pub const JS_MAX_STACK_BYTES: usize = 512 * 1024;
 pub const MAX_CONSECUTIVE_FAULTS: u32 = 5;
 pub const MAX_TIMERS_PER_PLUGIN: usize = 16;
+pub const MAX_INFLIGHT_HTTP: usize = 16;
+pub const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_STORAGE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_REQUIRE_FILE_BYTES: usize = 1024 * 1024;
 
-const EVENT_MAX_TICKS: u64 = 5_000;
-const EVENT_TIMEOUT_MS: u64 = 200;
+const EVENT_MAX_TICKS: u64 = 15_000;
+const EVENT_TIMEOUT_MS: u64 = 500;
 const PCM_MAX_TICKS: u64 = 200;
 const PCM_TIMEOUT_MS: u64 = 8;
 const CHAT_RATE_LIMIT_PER_SEC: usize = 5;
 const NOTIFY_RATE_LIMIT_PER_SEC: usize = 3;
 
 static NEXT_TIMER_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_HTTP_REQ_ID: AtomicU64 = AtomicU64::new(1);
+
+static PLUGIN_HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
+    Client::builder()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(12))
+        .build()
+        .expect("failed to build plugin HTTP client")
+});
 
 /// Hidden per-runtime registry stored in QuickJS `UserDataMap` so handlers,
 /// timer callbacks, cached modules, and the reusable `PcmBuffer` object are
@@ -110,8 +131,10 @@ pub(crate) struct SharedPluginState {
     pub permissions: HashSet<String>,
     pub protocols: Vec<String>,
     pub config: serde_json::Value,
+    pub allowed_hosts: Vec<String>,
     pub generation: u64,
     pub active_timers: HashMap<u64, AbortHandle>,
+    pub active_http_reqs: HashMap<u64, AbortHandle>,
     pub chat_timestamps: VecDeque<Instant>,
     pub notify_timestamps: VecDeque<Instant>,
     pub has_mic_pcm: bool,
@@ -168,6 +191,7 @@ impl JsPluginInner {
         permissions: HashSet<String>,
         protocols: Vec<String>,
         config: serde_json::Value,
+        allowed_hosts: Vec<String>,
         generation: u64,
     ) -> Result<Self, String> {
         let entry_path = resolve_plugin_path(&dir, entry_rel)?;
@@ -202,8 +226,10 @@ impl JsPluginInner {
             permissions,
             protocols,
             config,
+            allowed_hosts,
             generation,
             active_timers: HashMap::new(),
+            active_http_reqs: HashMap::new(),
             chat_timestamps: VecDeque::new(),
             notify_timestamps: VecDeque::new(),
             has_mic_pcm: false,
@@ -218,6 +244,8 @@ impl JsPluginInner {
                 .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
             let timers = Object::new(ctx.clone())
                 .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
+            let http_reqs = Object::new(ctx.clone())
+                .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
             let modules = Object::new(ctx.clone())
                 .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
             let pcm_buf = build_pcm_buffer_object(&ctx, &pcm_slot)
@@ -226,6 +254,8 @@ impl JsPluginInner {
             reg.set("handlers", handlers)
                 .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
             reg.set("timers", timers)
+                .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
+            reg.set("http_reqs", http_reqs)
                 .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
             reg.set("modules", modules)
                 .map_err(|e| format_js_error(&ctx, e, &interrupt))?;
@@ -282,6 +312,21 @@ impl JsPluginInner {
 
     pub fn has_mic_pcm(&self) -> bool {
         self.shared.lock().has_mic_pcm
+    }
+
+    pub fn has_handlers(&self, event_name: &str) -> bool {
+        self.context.with(|ctx| {
+            let Ok(reg) = get_registry(&ctx) else {
+                return false;
+            };
+            let Ok(handlers) = reg.get::<_, Object<'_>>("handlers") else {
+                return false;
+            };
+            let Ok(Some(list)) = handlers.get::<_, Option<Array<'_>>>(event_name) else {
+                return false;
+            };
+            !list.is_empty()
+        })
     }
 
     pub fn set_config(&self, config: serde_json::Value) {
@@ -357,6 +402,98 @@ impl JsPluginInner {
         })
     }
 
+    pub fn resolve_http(
+        &self,
+        req_id: u64,
+        result: Result<HttpResponsePayload, String>,
+    ) -> Result<(), String> {
+        self.interrupt.arm(EVENT_MAX_TICKS, EVENT_TIMEOUT_MS);
+        self.shared.lock().active_http_reqs.remove(&req_id);
+        let key = req_id.to_string();
+        self.context.with(|ctx| {
+            let reg = get_registry(&ctx)?;
+            let reqs: Object<'_> = reg
+                .get("http_reqs")
+                .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+            let maybe_entry: Option<Object<'_>> = reqs
+                .get(key.as_str())
+                .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+            let _ = reqs.remove(key.as_str());
+            let Some(entry) = maybe_entry else {
+                return Ok(());
+            };
+            match result {
+                Ok(payload) => {
+                    let resolve: Function<'_> = entry
+                        .get("resolve")
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    let resp_obj = Object::new(ctx.clone())
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    resp_obj
+                        .set("status", payload.status)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    resp_obj
+                        .set("ok", payload.ok)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    resp_obj
+                        .set("url", payload.url)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    resp_obj
+                        .set("body", payload.body)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    let hdrs_json = serde_json::to_string(&payload.headers).unwrap_or_else(|_| "{}".into());
+                    let hdrs_val = ctx
+                        .json_parse(hdrs_json)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    resp_obj
+                        .set("headers", hdrs_val)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    let cookies_json =
+                        serde_json::to_string(&payload.set_cookies).unwrap_or_else(|_| "[]".into());
+                    let cookies_val = ctx
+                        .json_parse(cookies_json)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    resp_obj
+                        .set("set_cookies", cookies_val)
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+
+                    resolve
+                        .call::<_, ()>((resp_obj,))
+                        .catch(&ctx)
+                        .map_err(|e| {
+                            format!(
+                                "http resolve error: {}",
+                                format_caught_error(&ctx, e, &self.interrupt)
+                            )
+                        })?;
+                }
+                Err(err_msg) => {
+                    let reject: Function<'_> = entry
+                        .get("reject")
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    let err_ctor: Function<'_> = ctx
+                        .globals()
+                        .get("Error")
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    let js_err: Value<'_> = err_ctor
+                        .call((err_msg,))
+                        .map_err(|e| format_js_error(&ctx, e, &self.interrupt))?;
+                    reject
+                        .call::<_, ()>((js_err,))
+                        .catch(&ctx)
+                        .map_err(|e| {
+                            format!(
+                                "http reject error: {}",
+                                format_caught_error(&ctx, e, &self.interrupt)
+                            )
+                        })?;
+                }
+            }
+            drain_microtasks(&ctx, &self.interrupt)?;
+            Ok(())
+        })
+    }
+
     pub fn run_mic_pcm(&mut self, frame: &mut [f32; FRAME]) -> Result<(), String> {
         if self.fault_disabled {
             return Ok(());
@@ -408,6 +545,9 @@ impl JsPluginInner {
         let _ = self.call_handlers("unload", serde_json::json!({}));
         let mut s = self.shared.lock();
         for (_, handle) in s.active_timers.drain() {
+            handle.abort();
+        }
+        for (_, handle) in s.active_http_reqs.drain() {
             handle.abort();
         }
         let id = s.id.clone();
@@ -1554,7 +1694,696 @@ fn install_univox_api<'js>(
         univox.set("require", require_fn)?;
     }
 
+    // univox.crypto
+    {
+        let crypto = Object::new(ctx.clone())?;
+        crypto.set(
+            "md5",
+            Function::new(ctx.clone(), |input: String| -> String {
+                let mut h = Md5::new();
+                h.update(input.as_bytes());
+                hex_lower(&h.finalize())
+            })?,
+        )?;
+        crypto.set(
+            "sha256",
+            Function::new(ctx.clone(), |input: String| -> String {
+                let mut h = Sha256::new();
+                h.update(input.as_bytes());
+                hex_lower(&h.finalize())
+            })?,
+        )?;
+        crypto.set(
+            "hmac_sha256",
+            Function::new(ctx.clone(), |key: String, msg: String| -> String {
+                let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key.as_bytes())
+                    .expect("HMAC takes any key size");
+                mac.update(msg.as_bytes());
+                hex_lower(&mac.finalize().into_bytes())
+            })?,
+        )?;
+        univox.set("crypto", crypto)?;
+    }
+
+    // univox.storage
+    {
+        let storage = Object::new(ctx.clone())?;
+
+        let s_get = Arc::clone(shared);
+        storage.set(
+            "get",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, key: String| -> rquickjs::Result<Value<'js>> {
+                let dir = {
+                    let guard = s_get.lock();
+                    if !guard.has_perm("storage") {
+                        return Err(Exception::throw_message(&ctx, "permission_denied"));
+                    }
+                    guard.dir.clone()
+                };
+                let map = read_storage_map(&dir).unwrap_or_default();
+                let val = map.get(&key).cloned().unwrap_or(serde_json::Value::Null);
+                json_to_js(&ctx, &val)
+            })?,
+        )?;
+
+        let s_set = Arc::clone(shared);
+        storage.set(
+            "set",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, key: String, val: Value<'js>| -> rquickjs::Result<Object<'js>> {
+                let dir = {
+                    let guard = s_set.lock();
+                    if !guard.has_perm("storage") {
+                        return make_result_obj(&ctx, false, Some("permission_denied"));
+                    }
+                    guard.dir.clone()
+                };
+                let json_val = match js_to_json(&ctx, val) {
+                    Ok(v) => v,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&e)),
+                };
+                let mut map = match read_storage_map(&dir) {
+                    Ok(m) => m,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&e)),
+                };
+                map.insert(key, json_val);
+                match write_storage_map(&dir, &map) {
+                    Ok(()) => make_result_obj(&ctx, true, None),
+                    Err(e) => make_result_obj(&ctx, false, Some(&e)),
+                }
+            })?,
+        )?;
+
+        let s_rem = Arc::clone(shared);
+        storage.set(
+            "remove",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, key: String| -> rquickjs::Result<Object<'js>> {
+                let dir = {
+                    let guard = s_rem.lock();
+                    if !guard.has_perm("storage") {
+                        return make_result_obj(&ctx, false, Some("permission_denied"));
+                    }
+                    guard.dir.clone()
+                };
+                let mut map = match read_storage_map(&dir) {
+                    Ok(m) => m,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&e)),
+                };
+                map.remove(&key);
+                match write_storage_map(&dir, &map) {
+                    Ok(()) => make_result_obj(&ctx, true, None),
+                    Err(e) => make_result_obj(&ctx, false, Some(&e)),
+                }
+            })?,
+        )?;
+
+        let s_clr = Arc::clone(shared);
+        storage.set(
+            "clear",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<Object<'js>> {
+                let dir = {
+                    let guard = s_clr.lock();
+                    if !guard.has_perm("storage") {
+                        return make_result_obj(&ctx, false, Some("permission_denied"));
+                    }
+                    guard.dir.clone()
+                };
+                match write_storage_map(&dir, &serde_json::Map::new()) {
+                    Ok(()) => make_result_obj(&ctx, true, None),
+                    Err(e) => make_result_obj(&ctx, false, Some(&e)),
+                }
+            })?,
+        )?;
+
+        let s_keys = Arc::clone(shared);
+        storage.set(
+            "keys",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<Value<'js>> {
+                let dir = {
+                    let guard = s_keys.lock();
+                    if !guard.has_perm("storage") {
+                        return Err(Exception::throw_message(&ctx, "permission_denied"));
+                    }
+                    guard.dir.clone()
+                };
+                let map = read_storage_map(&dir).unwrap_or_default();
+                let keys: Vec<String> = map.keys().cloned().collect();
+                json_to_js(&ctx, &serde_json::json!(keys))
+            })?,
+        )?;
+
+        univox.set("storage", storage)?;
+    }
+
+    // univox.http
+    {
+        let http = Object::new(ctx.clone())?;
+        let s_http = Arc::clone(shared);
+        http.set(
+            "request",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, opts_val: Value<'js>| -> rquickjs::Result<Value<'js>> {
+                let pair_cell: std::rc::Rc<std::cell::RefCell<Option<(Function<'js>, Function<'js>)>>> =
+                    std::rc::Rc::new(std::cell::RefCell::new(None));
+                let pair_cap = std::rc::Rc::clone(&pair_cell);
+                let executor = Function::new(
+                    ctx.clone(),
+                    move |resolve: Function<'js>, reject: Function<'js>| {
+                        *pair_cap.borrow_mut() = Some((resolve, reject));
+                    },
+                )?;
+                let new_promise: Function<'js> = ctx.eval("(exec) => new Promise(exec)")?;
+                let promise: Value<'js> = new_promise.call((executor,))?;
+                let Some((resolve_fn, reject_fn)) = pair_cell.borrow_mut().take() else {
+                    return Err(Exception::throw_message(&ctx, "failed to create Promise"));
+                };
+
+                let reject_with = |msg: &str| -> rquickjs::Result<Value<'js>> {
+                    let mk_rej: Function<'js> = ctx.eval(
+                        "(msg) => Promise.resolve().then(() => { throw new Error(msg); })",
+                    )?;
+                    mk_rej.call((msg,))
+                };
+
+                let (plugin_id, plugin_gen, allowed_hosts) = {
+                    let guard = s_http.lock();
+                    if !guard.has_perm("network") {
+                        return reject_with("permission_denied");
+                    }
+                    if guard.active_http_reqs.len() >= MAX_INFLIGHT_HTTP {
+                        return reject_with("too_many_inflight_requests");
+                    }
+                    (
+                        guard.id.clone(),
+                        guard.generation,
+                        guard.allowed_hosts.clone(),
+                    )
+                };
+
+                let opts_json = match js_to_json(&ctx, opts_val) {
+                    Ok(v) => v,
+                    Err(e) => return reject_with(&format!("invalid http options: {e}")),
+                };
+                let url_str = match opts_json.get("url").and_then(|v| v.as_str()) {
+                    Some(u) if !u.trim().is_empty() => u.trim().to_string(),
+                    _ => return reject_with("missing url"),
+                };
+                let parsed_url = match Url::parse(&url_str) {
+                    Ok(u) if matches!(u.scheme(), "http" | "https") => u,
+                    _ => return reject_with("invalid or non-http(s) url"),
+                };
+                let Some(host) = parsed_url.host_str() else {
+                    return reject_with("url missing host");
+                };
+                if !host_matches_allowlist(host, &allowed_hosts) {
+                    return reject_with(&format!("host_not_allowed: {host}"));
+                }
+
+                let method_str = opts_json
+                    .get("method")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("GET")
+                    .to_uppercase();
+                let method = match Method::from_bytes(method_str.as_bytes()) {
+                    Ok(m) => m,
+                    Err(_) => return reject_with(&format!("invalid http method: {method_str}")),
+                };
+                let follow_redirects = opts_json
+                    .get("follow_redirects")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let timeout_ms = opts_json
+                    .get("timeout_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(15_000)
+                    .clamp(1_000, 30_000);
+                let body = opts_json
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let mut headers_map = HashMap::new();
+                if let Some(obj) = opts_json.get("headers").and_then(|v| v.as_object()) {
+                    for (k, v) in obj {
+                        if let Some(vs) = v.as_str() {
+                            headers_map.insert(k.clone(), vs.to_string());
+                        }
+                    }
+                }
+
+                let req_id = NEXT_HTTP_REQ_ID.fetch_add(1, Ordering::Relaxed);
+                let reg = get_registry(&ctx)
+                    .map_err(|msg| Exception::throw_message(&ctx, &msg))?;
+                let reqs: Object<'js> = reg.get("http_reqs")?;
+                let entry = Object::new(ctx.clone())?;
+                entry.set("resolve", resolve_fn)?;
+                entry.set("reject", reject_fn)?;
+                let req_key = req_id.to_string();
+                reqs.set(req_key.as_str(), entry)?;
+
+                let handle = RUNTIME
+                    .spawn(async move {
+                        let res = perform_plugin_http(
+                            parsed_url,
+                            method,
+                            headers_map,
+                            body,
+                            follow_redirects,
+                            Duration::from_millis(timeout_ms),
+                            &allowed_hosts,
+                        )
+                        .await;
+                        enqueue_http_resolved(plugin_id, plugin_gen, req_id, res);
+                    })
+                    .abort_handle();
+                s_http.lock().active_http_reqs.insert(req_id, handle);
+
+                Ok(promise)
+            })?,
+        )?;
+        univox.set("http", http)?;
+    }
+
+    // univox.rtmp
+    {
+        let rtmp = Object::new(ctx.clone())?;
+
+        let s_pub = Arc::clone(shared);
+        rtmp.set(
+            "publish_url",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, opts_val: Value<'js>| -> rquickjs::Result<Object<'js>> {
+                if !s_pub.lock().has_perm("rtmp.publish") {
+                    return make_result_obj(&ctx, false, Some("permission_denied"));
+                }
+                let (connected, proto, own_cid) = {
+                    let st = STATE.lock();
+                    let ch = st
+                        .clients
+                        .iter()
+                        .find(|c| c.id == st.own_client_id)
+                        .map(|c| c.channel_id as u64)
+                        .unwrap_or(0);
+                    (st.connected, st.active_protocol.clone(), ch)
+                };
+                if !connected {
+                    return make_result_obj(&ctx, false, Some("not_connected"));
+                }
+                if !protocol_capabilities(&proto).contains(&"rtmp_stream") {
+                    return make_result_obj(&ctx, false, Some("unsupported_by_protocol"));
+                }
+                let opts = match js_to_json(&ctx, opts_val) {
+                    Ok(v) => v,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&e)),
+                };
+                let cid = opts
+                    .get("channel_id")
+                    .and_then(|v| v.as_u64())
+                    .filter(|&c| c > 0)
+                    .unwrap_or(own_cid);
+                if cid == 0 {
+                    return make_result_obj(&ctx, false, Some("invalid_channel_id"));
+                }
+                let title = opts
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let password = opts
+                    .get("password")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string());
+                let spec: crate::rtmp_push::UrlSourceSpec = match serde_json::from_value(opts.clone()) {
+                    Ok(s) => s,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&format!("invalid_spec: {e}"))),
+                };
+                if spec.video_urls.is_empty() {
+                    return make_result_obj(&ctx, false, Some("missing_video_urls"));
+                }
+                let spec_json = serde_json::to_string(&opts).unwrap_or_default();
+                let token = format!("plug_rtmp_{}", NEXT_HTTP_REQ_ID.fetch_add(1, Ordering::Relaxed));
+                let tx = COMMAND_TX.lock().clone();
+                match tx {
+                    Some(tx) if tx.send(crate::Command::RtmpPublishUrl {
+                        cid,
+                        title,
+                        password,
+                        spec_json,
+                        token,
+                    }).is_ok() => make_result_obj(&ctx, true, None),
+                    _ => make_result_obj(&ctx, false, Some("not_connected")),
+                }
+            })?,
+        )?;
+
+        let s_sw = Arc::clone(shared);
+        rtmp.set(
+            "switch_url",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, opts_val: Value<'js>| -> rquickjs::Result<Object<'js>> {
+                if !s_sw.lock().has_perm("rtmp.publish") {
+                    return make_result_obj(&ctx, false, Some("permission_denied"));
+                }
+                let (connected, proto, own_cid) = {
+                    let st = STATE.lock();
+                    let ch = st
+                        .clients
+                        .iter()
+                        .find(|c| c.id == st.own_client_id)
+                        .map(|c| c.channel_id as u64)
+                        .unwrap_or(0);
+                    (st.connected, st.active_protocol.clone(), ch)
+                };
+                if !connected {
+                    return make_result_obj(&ctx, false, Some("not_connected"));
+                }
+                if !protocol_capabilities(&proto).contains(&"rtmp_stream") {
+                    return make_result_obj(&ctx, false, Some("unsupported_by_protocol"));
+                }
+                let opts = match js_to_json(&ctx, opts_val) {
+                    Ok(v) => v,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&e)),
+                };
+                let cid = opts
+                    .get("channel_id")
+                    .and_then(|v| v.as_u64())
+                    .filter(|&c| c > 0)
+                    .unwrap_or(own_cid);
+                let spec: crate::rtmp_push::UrlSourceSpec = match serde_json::from_value(opts.clone()) {
+                    Ok(s) => s,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&format!("invalid_spec: {e}"))),
+                };
+                if spec.video_urls.is_empty() {
+                    return make_result_obj(&ctx, false, Some("missing_video_urls"));
+                }
+                let spec_json = serde_json::to_string(&opts).unwrap_or_default();
+                let tx = COMMAND_TX.lock().clone();
+                match tx {
+                    Some(tx) if tx.send(crate::Command::RtmpSwitchUrl { cid, spec_json }).is_ok() => {
+                        make_result_obj(&ctx, true, None)
+                    }
+                    _ => make_result_obj(&ctx, false, Some("not_connected")),
+                }
+            })?,
+        )?;
+
+        let s_st = Arc::clone(shared);
+        rtmp.set(
+            "stop",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, cid_opt: Opt<Option<u64>>, reason_opt: Opt<Option<String>>| -> rquickjs::Result<Object<'js>> {
+                if !s_st.lock().has_perm("rtmp.publish") {
+                    return make_result_obj(&ctx, false, Some("permission_denied"));
+                }
+                let (connected, own_cid) = {
+                    let st = STATE.lock();
+                    let ch = st
+                        .clients
+                        .iter()
+                        .find(|c| c.id == st.own_client_id)
+                        .map(|c| c.channel_id as u64)
+                        .unwrap_or(0);
+                    (st.connected, ch)
+                };
+                if !connected {
+                    return make_result_obj(&ctx, false, Some("not_connected"));
+                }
+                let cid = cid_opt.0.flatten().filter(|&c| c > 0).unwrap_or(own_cid);
+                let reason = reason_opt.0.flatten().unwrap_or_default();
+                let token = format!("plug_rtmp_stop_{}", NEXT_HTTP_REQ_ID.fetch_add(1, Ordering::Relaxed));
+                let tx = COMMAND_TX.lock().clone();
+                match tx {
+                    Some(tx) if tx.send(crate::Command::RtmpStop { cid, reason, token }).is_ok() => {
+                        make_result_obj(&ctx, true, None)
+                    }
+                    _ => make_result_obj(&ctx, false, Some("not_connected")),
+                }
+            })?,
+        )?;
+
+        rtmp.set(
+            "status",
+            Function::new(ctx.clone(), |ctx: Ctx<'js>| -> rquickjs::Result<Value<'js>> {
+                let status = crate::rtmp_push::current_status();
+                let val = serde_json::to_value(&status)
+                    .map_err(|e| Exception::throw_message(&ctx, &format!("status encode error: {e}")))?;
+                json_to_js(&ctx, &val)
+            })?,
+        )?;
+
+        univox.set("rtmp", rtmp)?;
+    }
+
+    // univox.ui
+    {
+        let ui = Object::new(ctx.clone())?;
+
+        let s_open = Arc::clone(shared);
+        ui.set(
+            "open_panel",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, spec_val: Value<'js>| -> rquickjs::Result<Object<'js>> {
+                let id = s_open.lock().id.clone();
+                let spec = match js_to_json(&ctx, spec_val) {
+                    Ok(v) => v,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&e)),
+                };
+                push_ui_event(serde_json::json!({
+                    "type": "ui_open_panel",
+                    "plugin_id": id,
+                    "spec": spec,
+                }));
+                make_result_obj(&ctx, true, None)
+            })?,
+        )?;
+
+        let s_upd = Arc::clone(shared);
+        ui.set(
+            "update_panel",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, spec_val: Value<'js>| -> rquickjs::Result<Object<'js>> {
+                let id = s_upd.lock().id.clone();
+                let spec = match js_to_json(&ctx, spec_val) {
+                    Ok(v) => v,
+                    Err(e) => return make_result_obj(&ctx, false, Some(&e)),
+                };
+                push_ui_event(serde_json::json!({
+                    "type": "ui_update_panel",
+                    "plugin_id": id,
+                    "spec": spec,
+                }));
+                make_result_obj(&ctx, true, None)
+            })?,
+        )?;
+
+        let s_cls = Arc::clone(shared);
+        ui.set(
+            "close_panel",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<Object<'js>> {
+                let id = s_cls.lock().id.clone();
+                push_ui_event(serde_json::json!({
+                    "type": "ui_close_panel",
+                    "plugin_id": id,
+                }));
+                make_result_obj(&ctx, true, None)
+            })?,
+        )?;
+
+        let s_cpy = Arc::clone(shared);
+        ui.set(
+            "copy_text",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, text: String| -> rquickjs::Result<Object<'js>> {
+                let id = s_cpy.lock().id.clone();
+                push_ui_event(serde_json::json!({
+                    "type": "ui_copy_text",
+                    "plugin_id": id,
+                    "text": text,
+                }));
+                make_result_obj(&ctx, true, None)
+            })?,
+        )?;
+
+        let s_url = Arc::clone(shared);
+        ui.set(
+            "open_url",
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, url: String| -> rquickjs::Result<Object<'js>> {
+                let trimmed = url.trim();
+                let Ok(parsed) = Url::parse(trimmed) else {
+                    return make_result_obj(&ctx, false, Some("invalid_url"));
+                };
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return make_result_obj(&ctx, false, Some("unsupported_url_scheme"));
+                }
+                let id = s_url.lock().id.clone();
+                push_ui_event(serde_json::json!({
+                    "type": "ui_open_url",
+                    "plugin_id": id,
+                    "url": trimmed,
+                }));
+                make_result_obj(&ctx, true, None)
+            })?,
+        )?;
+
+        univox.set("ui", ui)?;
+    }
+
     ctx.globals().set("univox", univox)?;
+    Ok(())
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{:02x}", b);
+    }
+    out
+}
+
+pub(crate) fn host_matches_allowlist(host: &str, allowed_hosts: &[String]) -> bool {
+    if allowed_hosts.is_empty() {
+        return true;
+    }
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() {
+        return false;
+    }
+    for pattern in allowed_hosts {
+        let p = pattern.trim().to_ascii_lowercase();
+        if p.is_empty() {
+            continue;
+        }
+        if let Some(suffix) = p.strip_prefix("*.") {
+            if h == suffix || h.ends_with(&format!(".{suffix}")) {
+                return true;
+            }
+        } else if h == p {
+            return true;
+        }
+    }
+    false
+}
+
+async fn perform_plugin_http(
+    initial_url: Url,
+    initial_method: Method,
+    headers_map: HashMap<String, String>,
+    body: Option<String>,
+    follow_redirects: bool,
+    timeout: Duration,
+    allowed_hosts: &[String],
+) -> Result<HttpResponsePayload, String> {
+    let mut current_url = initial_url;
+    let mut current_method = initial_method;
+    let mut current_body = body;
+    let mut base_headers = HeaderMap::new();
+    for (k, v) in headers_map {
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(&v),
+        ) {
+            base_headers.insert(name, val);
+        }
+    }
+
+    for _hop in 0..=5 {
+        let mut req = PLUGIN_HTTP_CLIENT
+            .request(current_method.clone(), current_url.clone())
+            .headers(base_headers.clone())
+            .timeout(timeout);
+        if !matches!(current_method, Method::GET | Method::HEAD) {
+            if let Some(ref b) = current_body {
+                req = req.body(b.clone());
+            }
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("http request failed: {e}"))?;
+        let status = resp.status();
+
+        if follow_redirects && status.is_redirection() {
+            if let Some(loc) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
+                let next_url = current_url
+                    .join(loc)
+                    .map_err(|e| format!("invalid redirect url: {e}"))?;
+                if !matches!(next_url.scheme(), "http" | "https") {
+                    return Err("redirected to unsupported scheme".into());
+                }
+                let next_host = next_url.host_str().unwrap_or("");
+                if !host_matches_allowlist(next_host, allowed_hosts) {
+                    return Err(format!("host_not_allowed on redirect: {next_host}"));
+                }
+                if matches!(status.as_u16(), 301 | 302 | 303) {
+                    current_method = Method::GET;
+                    current_body = None;
+                }
+                current_url = next_url;
+                continue;
+            }
+        }
+
+        let final_url = resp.url().to_string();
+        let mut resp_headers = HashMap::new();
+        let mut set_cookies = Vec::new();
+        for (k, v) in resp.headers() {
+            if let Ok(s) = v.to_str() {
+                if k == SET_COOKIE {
+                    set_cookies.push(s.to_string());
+                } else {
+                    resp_headers.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+                }
+            }
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("failed reading response body: {e}"))?;
+        if bytes.len() > MAX_HTTP_BODY_BYTES {
+            return Err("http response exceeds 4 MiB limit".into());
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        return Ok(HttpResponsePayload {
+            status: status.as_u16(),
+            ok: status.is_success(),
+            url: final_url,
+            body: text,
+            headers: resp_headers,
+            set_cookies,
+        });
+    }
+
+    Err("too many HTTP redirects".into())
+}
+
+fn storage_file_path(plugin_dir: &Path) -> PathBuf {
+    plugin_dir.join("data").join("storage.json")
+}
+
+fn read_storage_map(plugin_dir: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let path = storage_file_path(plugin_dir);
+    if !path.exists() {
+        return Ok(serde_json::Map::new());
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("storage read failed: {e}"))?;
+    if raw.trim().is_empty() {
+        return Ok(serde_json::Map::new());
+    }
+    match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(serde_json::Value::Object(map)) => Ok(map),
+        Ok(_) => Ok(serde_json::Map::new()),
+        Err(e) => Err(format!("storage parse failed: {e}")),
+    }
+}
+
+fn write_storage_map(
+    plugin_dir: &Path,
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let encoded = serde_json::to_string(map).map_err(|e| format!("storage encode failed: {e}"))?;
+    if encoded.len() > MAX_STORAGE_BYTES {
+        return Err("storage exceeds 2 MiB limit".into());
+    }
+    let path = storage_file_path(plugin_dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("storage mkdir failed: {e}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, encoded.as_bytes()).map_err(|e| format!("storage write failed: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("storage commit failed: {e}"))?;
     Ok(())
 }
 
@@ -1656,6 +2485,13 @@ mod tests {
 
     static TEST_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    fn lock_test_env() -> (std::sync::MutexGuard<'static, ()>, std::sync::MutexGuard<'static, ()>) {
+        (
+            crate::TEST_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+            TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
     fn make_temp_plugin(name: &str, files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "univox_js_test_{name}_{}",
@@ -1708,6 +2544,7 @@ mod tests {
             "[]",
             r#"["*"]"#,
             "{}",
+            "[]",
         );
         assert!(res.is_ok(), "sandbox check failed: {res:?}");
         unload_plugin("test.sandbox");
@@ -1716,7 +2553,7 @@ mod tests {
 
     #[test]
     fn infinite_loop_trips_interrupt_and_auto_disables() {
-        let _g = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = lock_test_env();
         let dir = make_temp_plugin(
             "loop",
             &[(
@@ -1736,6 +2573,7 @@ mod tests {
             r#"["commands"]"#,
             r#"["*"]"#,
             "{}",
+            "[]",
         )
         .unwrap();
 
@@ -1782,6 +2620,7 @@ mod tests {
             "[]",
             r#"["*"]"#,
             "{}",
+            "[]",
         )
         .unwrap_err();
         assert!(
@@ -1793,7 +2632,7 @@ mod tests {
 
     #[test]
     fn permissions_and_protocol_and_hooks_and_pcm_buffer_work() {
-        let _g = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = lock_test_env();
         {
             let mut st = STATE.lock();
             st.active_protocol = "voxcore".to_string();
@@ -1872,6 +2711,7 @@ mod tests {
             r#"["commands","audio.dsp"]"#,
             r#"["voxcore"]"#,
             r#"{"greeting":"yo"}"#,
+            "[]",
         )
         .unwrap();
 
@@ -1938,6 +2778,7 @@ mod tests {
             r#"["commands"]"#,
             r#"["*"]"#,
             "{}",
+            "[]",
         )
         .unwrap();
 
@@ -2030,6 +2871,7 @@ mod tests {
             "[]",
             r#"["*"]"#,
             "{}",
+            "[]",
         );
         assert!(res.is_ok(), "require test failed: {res:?}");
 
@@ -2069,6 +2911,7 @@ mod tests {
             r#"["events.read","audio.inject","audio.sfx","storage"]"#,
             r#"["*"]"#,
             r#"{"sound_file":"","local_echo":true,"delay_ms":1000,"gain":1.0}"#,
+            "[]",
         )
         .unwrap();
 
@@ -2076,5 +2919,237 @@ mod tests {
         invoke_hook("univox.entry_sound", "disconnected", r#"{}"#).unwrap();
         assert!(unload_plugin("univox.entry_sound"));
         clear_logs("univox.entry_sound");
+    }
+
+    #[test]
+    fn crypto_storage_ui_rtmp_gating_and_http_promise_work() {
+        let _g = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv_handle = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf);
+                let resp = concat!(
+                    "HTTP/1.1 200 OK\r\n",
+                    "Content-Type: application/json\r\n",
+                    "Set-Cookie: SESSDATA=abc123; Path=/\r\n",
+                    "Set-Cookie: bili_jct=csrf456; Path=/\r\n",
+                    "Content-Length: 11\r\n",
+                    "Connection: close\r\n\r\n",
+                    "{\"ok\":true}"
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+
+        let dir = make_temp_plugin(
+            "host_apis",
+            &[(
+                "main.js",
+                r#"
+                if (univox.crypto.md5("abc") !== "900150983cd24fb0d6963f7d28e17f72") {
+                    throw new Error("md5 mismatch");
+                }
+                if (univox.crypto.sha256("abc") !== "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+                    throw new Error("sha256 mismatch");
+                }
+                if (univox.crypto.hmac_sha256("key", "msg").length !== 64) {
+                    throw new Error("hmac_sha256 mismatch");
+                }
+
+                const setRes = univox.storage.set("token", { v: 7 });
+                if (!setRes.ok) throw new Error("storage set failed: " + setRes.error);
+                if (univox.storage.get("token").v !== 7) throw new Error("storage get failed");
+
+                const rtmpRes = univox.rtmp.publish_url({ item_id: "1", video_urls: ["https://x/v.m4s"] });
+                if (rtmpRes.ok || rtmpRes.error !== "permission_denied") {
+                    throw new Error("rtmp must require permission");
+                }
+
+                const uiRes = univox.ui.open_panel({ title: "Test Panel", items: [] });
+                if (!uiRes.ok) throw new Error("ui.open_panel failed");
+
+                univox.on("command", async (ctx) => {
+                    if (ctx.command === "fetch") {
+                        const r = await univox.http.request({ url: ctx.args });
+                        univox.log("info", "http:" + r.status + ":" + r.set_cookies.length + ":" + r.body);
+                        return true;
+                    }
+                    if (ctx.command === "blocked") {
+                        try {
+                            await univox.http.request({ url: "https://evil.example.com/x" });
+                            univox.log("error", "should_have_blocked");
+                        } catch (e) {
+                            univox.log("info", "blocked:" + String(e));
+                        }
+                        return true;
+                    }
+                    return false;
+                });
+                "#,
+            )],
+        );
+
+        let _ = crate::plugin::poll_ui_events_json();
+        load_plugin(
+            "test.host_apis",
+            "1.0.0",
+            dir.to_str().unwrap(),
+            "main.js",
+            r#"["commands","storage","network"]"#,
+            r#"["*"]"#,
+            "{}",
+            r#"["127.0.0.1","*.bilibili.com"]"#,
+        )
+        .unwrap();
+
+        assert!(host_matches_allowlist("api.bilibili.com", &["*.bilibili.com".into()]));
+        assert!(!host_matches_allowlist("notbilibili.com", &["*.bilibili.com".into()]));
+
+        let ui_evs = crate::plugin::poll_ui_events_json();
+        assert!(ui_evs.contains("ui_open_panel"), "ui_evs={ui_evs}");
+
+        // Reload and confirm storage persisted on disk
+        load_plugin(
+            "test.host_apis",
+            "1.0.0",
+            dir.to_str().unwrap(),
+            "main.js",
+            r#"["commands","storage","network"]"#,
+            r#"["*"]"#,
+            "{}",
+            r#"["127.0.0.1","*.bilibili.com"]"#,
+        )
+        .unwrap();
+
+        invoke_hook(
+            "test.host_apis",
+            "command",
+            &format!(r#"{{"command":"fetch","args":"http://{}/test"}}"#, addr),
+        )
+        .unwrap();
+        invoke_hook(
+            "test.host_apis",
+            "command",
+            r#"{"command":"blocked","args":""}"#,
+        )
+        .unwrap();
+
+        let mut ok_http = false;
+        let mut ok_blocked = false;
+        for _ in 0..40 {
+            let logs = get_logs_json("test.host_apis");
+            if logs.contains("http:200:2:") && logs.contains("true") {
+                ok_http = true;
+            }
+            if logs.contains("blocked:") && logs.contains("host_not_allowed") {
+                ok_blocked = true;
+            }
+            if ok_http && ok_blocked {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(ok_http, "expected http promise resolution, logs={}", get_logs_json("test.host_apis"));
+        assert!(ok_blocked, "expected host_not_allowed rejection, logs={}", get_logs_json("test.host_apis"));
+
+        unload_plugin("test.host_apis");
+        clear_logs("test.host_apis");
+        let _ = srv_handle.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loads_third_party_bilibili_plugin_and_verifies_wbi_parse_and_ui() {
+        let _g = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let bili_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugins")
+            .join("bilibili");
+        assert!(
+            bili_dir.join("main.js").exists(),
+            "missing plugins/bilibili/main.js at {}",
+            bili_dir.display()
+        );
+
+        let _ = crate::plugin::poll_ui_events_json();
+        load_plugin(
+            "bilibili.streamer",
+            "1.0.0",
+            bili_dir.to_str().unwrap(),
+            "main.js",
+            r#"["events.read","commands","notifications","storage","network","rtmp.publish"]"#,
+            r#"["voxcore"]"#,
+            r#"{"preferred_quality":"80","auto_next_part":true,"auto_next_collection":true,"announce_in_chat":false}"#,
+            r#"["*.bilibili.com","b23.tv"]"#,
+        )
+        .unwrap();
+
+        // Trigger ui_action -> opens declarative panel with 4 tabs.
+        let res = invoke_hook("bilibili.streamer", "ui_action", r#"{"action_id":"open_panel"}"#).unwrap();
+        assert_eq!(res["ok"], true);
+        let ui_evs = crate::plugin::poll_ui_events_json();
+        assert!(ui_evs.contains("ui_open_panel"), "ui_evs={ui_evs}");
+        assert!(ui_evs.contains("Bilibili Streamer"));
+        assert!(ui_evs.contains("history"));
+
+        // Verify WBI signing and input parser via plugin context directly.
+        {
+            let slot = crate::plugin::PLUGIN_HOST
+                .lock()
+                .get("bilibili.streamer")
+                .cloned()
+                .unwrap();
+            let guard = slot.lock();
+            guard.context.with(|ctx| {
+                let out: String = ctx
+                    .eval(
+                        r#"
+                        (() => {
+                            const wbi = univox.require("./wbi.js");
+                            const api = univox.require("./api.js");
+                            const mixin = wbi.getMixinKey(
+                                "7cd084941338484aae1ad9425b84077c",
+                                "4932caff0ff746eab6f01bf08b70ac45"
+                            );
+                            const signed = wbi.signWbiParams(
+                                { foo: "114", bar: "514", baz: 1919810 },
+                                "7cd084941338484aae1ad9425b84077c",
+                                "4932caff0ff746eab6f01bf08b70ac45",
+                                1702204169
+                            );
+                            const p1 = api.parseInput("https://www.bilibili.com/video/BV1xx411c7mD?p=3");
+                            const p2 = api.parseInput("https://b23.tv/xyz123");
+                            const p3 = api.parseInput("av170001");
+                            const p4 = api.parseInput("hello world");
+                            return JSON.stringify({ mixin, signed, p1, p2, p3, p4 });
+                        })()
+                        "#,
+                    )
+                    .unwrap();
+                let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+                assert_eq!(v["mixin"], "ea1db124af3c7062474693fa704f4ff8");
+                assert_eq!(
+                    v["signed"],
+                    "bar=514&baz=1919810&foo=114&wts=1702204169&w_rid=6149fdadf571698ca7e6a567265cd0ee"
+                );
+                assert_eq!(v["p1"]["kind"], "video");
+                assert_eq!(v["p1"]["bvid"], "BV1xx411c7mD");
+                assert_eq!(v["p1"]["page"], 3);
+                assert_eq!(v["p2"]["kind"], "short_url");
+                assert_eq!(v["p3"]["kind"], "video");
+                assert_eq!(v["p3"]["aid"], 170001);
+                assert_eq!(v["p4"]["kind"], "search");
+            });
+        }
+
+        // Clean up any storage created in plugins/bilibili/data during test
+        let _ = std::fs::remove_dir_all(bili_dir.join("data"));
+        unload_plugin("bilibili.streamer");
+        clear_logs("bilibili.streamer");
     }
 }

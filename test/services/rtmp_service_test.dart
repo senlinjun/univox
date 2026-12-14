@@ -151,5 +151,75 @@ void main() {
       expect(extRes.ok, isFalse);
       expect(svc.streamForChannel(4), isNull);
     });
+
+    test(
+      'supports publishUrl, switchUrl, and pushItemFinishedEvents',
+      () async {
+        late String capturedToken;
+        late String switchedJson;
+        final svc = RtmpService.forTest(
+          publishUrl: (cid, title, pw, specJson, token) {
+            capturedToken = token;
+            return true;
+          },
+          switchUrl: (cid, specJson) {
+            switchedJson = specJson;
+            return true;
+          },
+        );
+
+        final finished = <RtmpPushItemFinishedEvent>[];
+        final sub = svc.pushItemFinishedEvents.listen(finished.add);
+        addTearDown(sub.cancel);
+
+        final pubFuture = svc.publishUrl(
+          channelId: 3,
+          title: 'Part 1',
+          spec: {
+            'item_id': 'bv1:111',
+            'video_urls': ['https://example.com/v1.m4s'],
+            'audio_urls': ['https://example.com/a1.m4s'],
+          },
+        );
+        svc.handleEvent({
+          'type': 'rtmp_ticket',
+          'token': capturedToken,
+          'ok': true,
+          'ticket': {
+            'stream_id': 's_url',
+            'channel_id': 3,
+            'app': 'live',
+            'stream_key': 'k_url',
+            'rtmp_host': '127.0.0.1',
+            'rtmp_port': 1935,
+            'rtmp_url': 'rtmp://127.0.0.1:1935/live/k_url',
+          },
+        });
+        final pubRes = await pubFuture;
+        expect(pubRes.ok, isTrue);
+
+        svc.handleEvent({
+          'type': 'rtmp_push_item_finished',
+          'channel_id': 3,
+          'stream_id': 's_url',
+          'item_id': 'bv1:111',
+          'ok': true,
+        });
+        await pumpEventQueue();
+        expect(finished, hasLength(1));
+        expect(finished.single.itemId, 'bv1:111');
+        expect(finished.single.ok, isTrue);
+
+        final switched = svc.switchUrl(
+          channelId: 3,
+          spec: {
+            'item_id': 'bv1:222',
+            'video_urls': ['https://example.com/v2.m4s'],
+          },
+        );
+        expect(switched, isTrue);
+        expect(jsonDecode(switchedJson)['item_id'], 'bv1:222');
+      },
+    );
   });
 }

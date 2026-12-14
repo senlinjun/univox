@@ -265,4 +265,20 @@ void main() {
       );
     },
   );
+
+  test(
+    'inspects packaged third-party bilibili.streamer.univoxplugin archive',
+    () {
+      final pkgFile = File('plugins/dist/bilibili.streamer.univoxplugin');
+      expect(pkgFile.existsSync(), isTrue);
+
+      final inspected = store.inspectZipBytes(pkgFile.readAsBytesSync());
+      expect(inspected.manifest.id, 'bilibili.streamer');
+      expect(inspected.manifest.entry, 'main.js');
+      expect(inspected.manifest.protocols, ['voxcore']);
+      expect(inspected.manifest.allowedHosts, ['*.bilibili.com', 'b23.tv']);
+      expect(inspected.manifest.panelAction, 'open_panel');
+      expect(inspected.files.keys, containsAll(['wbi.js', 'api.js', 'ui.js']));
+    },
+  );
 }

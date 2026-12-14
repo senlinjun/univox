@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "id": "bilibili.streamer",
+  "name": "Bilibili Streamer",
+  "version": "1.0.0",
+  "author": "Community",
+  "description": "Login to Bilibili (QR / Cookie), browse Search, Favorites, Watch Later & History or paste BV/links, stream videos into VoxCore channels, and auto-play next part (P).",
+  "entry": "main.js",
+  "protocols": ["voxcore"],
+  "permissions": [
+    "events.read",
+    "commands",
+    "notifications",
+    "storage",
+    "network",
+    "rtmp.publish"
+  ],
+  "allowed_hosts": [
+    "*.bilibili.com",
+    "b23.tv"
+  ],
+  "panel_action": "open_panel",
+  "toolbar_actions": [
+    {
+      "id": "open_panel",
+      "label": "Bilibili",
+      "icon": "ondemand_video",
+      "protocols": ["voxcore"],
+      "requires_capability": "rtmp_stream"
+    }
+  ],
+  "channel_menu": [
+    {
+      "id": "open_channel",
+      "label": "Stream from Bilibili",
+      "icon": "ondemand_video",
+      "protocols": ["voxcore"],
+      "requires_capability": "rtmp_stream"
+    }
+  ],
+  "commands": [
+    {
+      "name": "bili",
+      "usage": "/bili <BV/URL/keyword|next|prev|stop>",
+      "description": "Browse and stream Bilibili videos to the current channel",
+      "protocols": ["voxcore"],
+      "requires_capability": "rtmp_stream"
+    }
+  ],
+  "settings": [
+    {
+      "key": "preferred_quality",
+      "type": "select",
+      "label": "Preferred quality",
+      "description": "Maximum H.264/AVC DASH stream quality requested from Bilibili.",
+      "default": "80",
+      "options": [
+        { "value": "80", "label": "1080P" },
+        { "value": "64", "label": "720P" },
+        { "value": "32", "label": "480P" },
+        { "value": "16", "label": "360P" }
+      ]
+    },
+    {
+      "key": "auto_next_part",
+      "type": "bool",
+      "label": "Auto-play next part (P)",
+      "description": "Automatically switch to the next part seamlessly when the current part finishes.",
+      "default": true
+    },
+    {
+      "key": "auto_next_collection",
+      "type": "bool",
+      "label": "Auto-play collection episodes",
+      "description": "When playing a UGC collection (合集), automatically advance to the next episode.",
+      "default": true
+    },
+    {
+      "key": "announce_in_chat",
+      "type": "bool",
+      "label": "Announce part changes locally",
+      "description": "Post a local system message in channel chat when advancing to the next part.",
+      "default": false
+    }
+  ]
+}

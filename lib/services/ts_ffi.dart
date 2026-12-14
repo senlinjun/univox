@@ -361,9 +361,10 @@ typedef _AudioStopInjectNative = Uint8 Function();
 typedef _AudioStopInjectDart = int Function();
 
 // ts_plugin_load(id, version, dir_path, entry_rel, permissions_json,
-//                protocols_json, config_json) -> *mut c_char (JSON)
+//                protocols_json, config_json, allowed_hosts_json) -> *mut c_char (JSON)
 typedef _PluginLoadNative =
     Pointer<Utf8> Function(
+      Pointer<Utf8>,
       Pointer<Utf8>,
       Pointer<Utf8>,
       Pointer<Utf8>,
@@ -381,7 +382,12 @@ typedef _PluginLoadDart =
       Pointer<Utf8>,
       Pointer<Utf8>,
       Pointer<Utf8>,
+      Pointer<Utf8>,
     );
+
+// ts_plugin_poll_ui_events() -> *mut c_char (JSON array)
+typedef _PluginPollUiEventsNative = Pointer<Utf8> Function();
+typedef _PluginPollUiEventsDart = Pointer<Utf8> Function();
 
 // ts_plugin_unload(id) -> u8
 typedef _PluginUnloadNative = Uint8 Function(Pointer<Utf8>);
@@ -438,6 +444,28 @@ typedef _RtmpPublishFileDart =
       int,
       Pointer<Utf8>,
     );
+
+// ts_rtmp_publish_url(cid: u32, title, password, spec_json, token) -> u8
+typedef _RtmpPublishUrlNative =
+    Uint8 Function(
+      Uint32,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+    );
+typedef _RtmpPublishUrlDart =
+    int Function(
+      int,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+      Pointer<Utf8>,
+    );
+
+// ts_rtmp_switch_url(cid: u32, spec_json) -> u8
+typedef _RtmpSwitchUrlNative = Uint8 Function(Uint32, Pointer<Utf8>);
+typedef _RtmpSwitchUrlDart = int Function(int, Pointer<Utf8>);
 
 // ts_rtmp_play_init(cid: u32, password, token) -> u8
 typedef _RtmpPlayInitNative =
@@ -718,6 +746,14 @@ final _rtmpPublishFile = _lib
     .lookupFunction<_RtmpPublishFileNative, _RtmpPublishFileDart>(
       'ts_rtmp_publish_file',
     );
+final _rtmpPublishUrl = _lib
+    .lookupFunction<_RtmpPublishUrlNative, _RtmpPublishUrlDart>(
+      'ts_rtmp_publish_url',
+    );
+final _rtmpSwitchUrl = _lib
+    .lookupFunction<_RtmpSwitchUrlNative, _RtmpSwitchUrlDart>(
+      'ts_rtmp_switch_url',
+    );
 final _rtmpPlayInit = _lib
     .lookupFunction<_RtmpPlayInitNative, _RtmpPlayInitDart>(
       'ts_rtmp_play_init',
@@ -755,6 +791,10 @@ final _pluginGetLogs = _lib
 final _pluginClearLogs = _lib
     .lookupFunction<_PluginClearLogsNative, _PluginClearLogsDart>(
       'ts_plugin_clear_logs',
+    );
+final _pluginPollUiEvents = _lib
+    .lookupFunction<_PluginPollUiEventsNative, _PluginPollUiEventsDart>(
+      'ts_plugin_poll_ui_events',
     );
 
 // ─── Helper ─────────────────────────────────────────────────────────
@@ -1654,6 +1694,38 @@ class TsNative {
     }
   }
 
+  /// Starts native remote URL / DASH RTMP push into [channelId].
+  static bool rtmpPublishUrl(
+    int channelId,
+    String title,
+    String password,
+    String specJson,
+    String token,
+  ) {
+    final tPtr = _strToPtr(title);
+    final pPtr = _strToPtr(password);
+    final sPtr = _strToPtr(specJson);
+    final tokPtr = _strToPtr(token);
+    try {
+      return _rtmpPublishUrl(channelId, tPtr, pPtr, sPtr, tokPtr) != 0;
+    } finally {
+      if (tPtr.address != 0) malloc.free(tPtr);
+      if (pPtr.address != 0) malloc.free(pPtr);
+      if (sPtr.address != 0) malloc.free(sPtr);
+      if (tokPtr.address != 0) malloc.free(tokPtr);
+    }
+  }
+
+  /// Switches the active RTMP URL push session to a new media item.
+  static bool rtmpSwitchUrl(int channelId, String specJson) {
+    final sPtr = _strToPtr(specJson);
+    try {
+      return _rtmpSwitchUrl(channelId, sPtr) != 0;
+    } finally {
+      if (sPtr.address != 0) malloc.free(sPtr);
+    }
+  }
+
   /// Requests an RTMP playback ticket for [channelId].
   static bool rtmpPlayInit(int channelId, String password, String token) {
     final pPtr = _strToPtr(password);
@@ -1701,6 +1773,7 @@ class TsNative {
     required String permissionsJson,
     required String protocolsJson,
     required String configJson,
+    String allowedHostsJson = '[]',
   }) {
     final pId = _strToPtr(id);
     final pVer = _strToPtr(version);
@@ -1709,9 +1782,10 @@ class TsNative {
     final pPerms = _strToPtr(permissionsJson);
     final pProtos = _strToPtr(protocolsJson);
     final pCfg = _strToPtr(configJson);
+    final pHosts = _strToPtr(allowedHostsJson);
     try {
       return _ptrToString(
-        _pluginLoad(pId, pVer, pDir, pEntry, pPerms, pProtos, pCfg),
+        _pluginLoad(pId, pVer, pDir, pEntry, pPerms, pProtos, pCfg, pHosts),
       );
     } finally {
       malloc.free(pId);
@@ -1721,7 +1795,12 @@ class TsNative {
       malloc.free(pPerms);
       malloc.free(pProtos);
       malloc.free(pCfg);
+      malloc.free(pHosts);
     }
+  }
+
+  static String pluginPollUiEvents() {
+    return _ptrToString(_pluginPollUiEvents());
   }
 
   static bool pluginUnload(String id) {

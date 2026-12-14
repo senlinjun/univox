@@ -532,6 +532,10 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
           debugPrint('TS: event ${event['type']} handler error: $e');
         }
       }
+      // Poll any pending plugin UI panel/clipboard/browser calls.
+      try {
+        ref.read(pluginManagerProvider.notifier).pollPluginUiEvents();
+      } catch (_) {}
       // Poll voice activity for UI indicator
       final va = TsNative.isVoiceActive();
       if (va != state.voiceActive) {
@@ -932,6 +936,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
       case 'rtmp_ticket':
       case 'rtmp_op':
       case 'rtmp_push_state':
+      case 'rtmp_push_item_finished':
         RtmpService.instance.handleEvent(event);
         if (type == 'rtmp_stream_started') {
           final raw = event['stream'];

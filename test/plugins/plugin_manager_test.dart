@@ -12,8 +12,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class FakePluginNativeBridge implements PluginNativeBridge {
   final Map<String, Map<String, dynamic>> loadedConfigs = {};
+  final Map<String, List<String>> loadedAllowedHosts = {};
   final List<({String id, String hook, Map<String, dynamic> payload})>
   invocations = [];
+  final List<Map<String, dynamic>> queuedUiEvents = [];
   final Map<String, List<PluginLogEntry>> logs = {};
   int unloadedCount = 0;
 
@@ -26,9 +28,18 @@ class FakePluginNativeBridge implements PluginNativeBridge {
     required List<String> permissions,
     required List<String> protocols,
     required Map<String, dynamic> config,
+    List<String> allowedHosts = const [],
   }) {
     loadedConfigs[id] = Map.of(config);
+    loadedAllowedHosts[id] = List.of(allowedHosts);
     return const PluginLoadResult(ok: true);
+  }
+
+  @override
+  List<Map<String, dynamic>> pollUiEvents() {
+    final out = List<Map<String, dynamic>>.from(queuedUiEvents);
+    queuedUiEvents.clear();
+    return out;
   }
 
   @override
@@ -263,5 +274,24 @@ void main() {
     expect(rec.enabled, isFalse);
     expect(rec.loaded, isFalse);
     expect(rec.faultError, 'instruction budget exceeded');
+  });
+
+  test('invokeUiEvent forwards ui_event hook and drains ui events', () async {
+    final notifier = container.read(pluginManagerProvider.notifier);
+    await notifier.init();
+
+    fakeBridge.queuedUiEvents.add({
+      'type': 'ui_open_panel',
+      'plugin_id': 'univox.entry_sound',
+      'spec': {'title': 'Panel'},
+    });
+    final res = notifier.invokeUiEvent('univox.entry_sound', {
+      'event_type': 'click',
+      'id': 'btn1',
+    });
+    expect(res.ok, isTrue);
+    expect(fakeBridge.invocations.last.hook, 'ui_event');
+    expect(fakeBridge.invocations.last.payload['id'], 'btn1');
+    expect(fakeBridge.queuedUiEvents, isEmpty);
   });
 }

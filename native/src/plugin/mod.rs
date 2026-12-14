@@ -25,6 +25,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 
 const MAX_LOGS_PER_PLUGIN: usize = 200;
+const MAX_UI_EVENTS: usize = 256;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PluginLogEntry {
@@ -32,6 +33,22 @@ pub struct PluginLogEntry {
     pub level: String,
     pub message: String,
 }
+
+#[derive(Debug, Clone)]
+pub struct HttpResponsePayload {
+    pub status: u16,
+    pub ok: bool,
+    pub url: String,
+    pub body: String,
+    pub headers: HashMap<String, String>,
+    pub set_cookies: Vec<String>,
+}
+
+static PLUGIN_UI_EVENTS: Lazy<Mutex<VecDeque<serde_json::Value>>> =
+    Lazy::new(|| Mutex::new(VecDeque::new()));
+
+static LAST_RTMP_PUSH_SUMMARY: Lazy<Mutex<(String, String, Option<String>)>> =
+    Lazy::new(|| Mutex::new((String::new(), String::new(), None)));
 
 static PLUGIN_HOST: Lazy<Mutex<HashMap<String, Arc<Mutex<JsPluginInner>>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
@@ -59,6 +76,12 @@ pub(crate) enum PluginWorkerMsg {
         plugin_gen: u64,
         timer_id: u64,
     },
+    HttpResolved {
+        plugin_id: String,
+        plugin_gen: u64,
+        req_id: u64,
+        result: Result<HttpResponsePayload, String>,
+    },
 }
 
 static PLUGIN_WORKER_TX: Lazy<Sender<PluginWorkerMsg>> = Lazy::new(|| {
@@ -78,6 +101,12 @@ static PLUGIN_WORKER_TX: Lazy<Sender<PluginWorkerMsg>> = Lazy::new(|| {
                         plugin_gen,
                         timer_id,
                     } => handle_timer_on_worker(&plugin_id, plugin_gen, timer_id),
+                    PluginWorkerMsg::HttpResolved {
+                        plugin_id,
+                        plugin_gen,
+                        req_id,
+                        result,
+                    } => handle_http_resolved_on_worker(&plugin_id, plugin_gen, req_id, result),
                 }
             }
         })
@@ -116,6 +145,19 @@ pub fn get_logs_json(plugin_id: &str) -> String {
 
 pub fn clear_logs(plugin_id: &str) {
     PLUGIN_LOGS.lock().remove(plugin_id);
+}
+
+pub fn push_ui_event(ev: serde_json::Value) {
+    let mut q = PLUGIN_UI_EVENTS.lock();
+    if q.len() >= MAX_UI_EVENTS {
+        q.pop_front();
+    }
+    q.push_back(ev);
+}
+
+pub fn poll_ui_events_json() -> String {
+    let evs: Vec<serde_json::Value> = PLUGIN_UI_EVENTS.lock().drain(..).collect();
+    serde_json::to_string(&evs).unwrap_or_else(|_| "[]".to_string())
 }
 
 pub(crate) fn mark_mic_pcm_dirty() {
@@ -158,6 +200,7 @@ pub fn load_plugin(
     permissions_json: &str,
     protocols_json: &str,
     config_json: &str,
+    allowed_hosts_json: &str,
 ) -> Result<(), String> {
     let _ = unload_plugin(id);
 
@@ -173,6 +216,12 @@ pub fn load_plugin(
     } else {
         serde_json::from_str(config_json).map_err(|e| format!("invalid config json: {e}"))?
     };
+    let allowed_hosts: Vec<String> = if allowed_hosts_json.trim().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(allowed_hosts_json)
+            .map_err(|e| format!("invalid allowed_hosts json: {e}"))?
+    };
 
     let gen = NEXT_PLUGIN_GEN.fetch_add(1, Ordering::Relaxed);
     let inner = JsPluginInner::new(
@@ -183,6 +232,7 @@ pub fn load_plugin(
         permissions,
         protocols,
         config,
+        allowed_hosts,
         gen,
     )?;
 
@@ -318,6 +368,20 @@ pub(crate) fn enqueue_ts_event(ev: &TsEvent, active_protocol: &str) {
         TsEvent::ChannelsUpdated {} => "channels_updated",
         TsEvent::RtmpStreamStarted { .. } => "rtmp_stream_started",
         TsEvent::RtmpStreamStopped { .. } => "rtmp_stream_stopped",
+        TsEvent::RtmpPushItemFinished { .. } => "rtmp_push_item_finished",
+        TsEvent::RtmpPushState { status } => {
+            let mut last = LAST_RTMP_PUSH_SUMMARY.lock();
+            let key = (
+                status.stream_id.clone(),
+                status.state.clone(),
+                status.error.clone(),
+            );
+            if *last == key {
+                return;
+            }
+            *last = key;
+            "rtmp_push_state"
+        }
         _ => return,
     };
 
@@ -339,6 +403,20 @@ pub(crate) fn enqueue_timer_fired(plugin_id: String, plugin_gen: u64, timer_id: 
         plugin_id,
         plugin_gen,
         timer_id,
+    });
+}
+
+pub(crate) fn enqueue_http_resolved(
+    plugin_id: String,
+    plugin_gen: u64,
+    req_id: u64,
+    result: Result<HttpResponsePayload, String>,
+) {
+    let _ = PLUGIN_WORKER_TX.send(PluginWorkerMsg::HttpResolved {
+        plugin_id,
+        plugin_gen,
+        req_id,
+        result,
     });
 }
 
@@ -370,6 +448,9 @@ fn handle_session_event_on_worker(
             if !proto.is_empty() && !guard.supports_protocol(&proto) {
                 continue;
             }
+            if !guard.has_handlers(event_type) {
+                continue;
+            }
             match guard.call_handlers(event_type, payload.clone()) {
                 Ok(_) => {
                     guard.consecutive_faults = 0;
@@ -399,6 +480,38 @@ fn handle_timer_on_worker(plugin_id: &str, plugin_gen: u64, timer_id: u64) {
             return;
         }
         match guard.call_timer(timer_id) {
+            Ok(_) => {
+                guard.consecutive_faults = 0;
+                None
+            }
+            Err(err) => Some((err, record_fault_locked(&mut guard))),
+        }
+    };
+    refresh_mic_pcm_if_dirty();
+    if let Some((err, disable)) = fault {
+        push_log(plugin_id, "error", &err);
+        if disable {
+            disable_faulted_plugin(plugin_id, &err);
+        }
+    }
+}
+
+fn handle_http_resolved_on_worker(
+    plugin_id: &str,
+    plugin_gen: u64,
+    req_id: u64,
+    result: Result<HttpResponsePayload, String>,
+) {
+    let slot = PLUGIN_HOST.lock().get(plugin_id).cloned();
+    let Some(slot) = slot else {
+        return;
+    };
+    let fault = {
+        let mut guard = slot.lock();
+        if guard.fault_disabled || guard.generation() != plugin_gen {
+            return;
+        }
+        match guard.resolve_http(req_id, result) {
             Ok(_) => {
                 guard.consecutive_faults = 0;
                 None

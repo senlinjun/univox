@@ -18,6 +18,7 @@ class TsNativePluginBridge implements PluginNativeBridge {
     required List<String> permissions,
     required List<String> protocols,
     required Map<String, dynamic> config,
+    List<String> allowedHosts = const [],
   }) {
     final raw = TsNative.pluginLoad(
       id: id,
@@ -27,6 +28,7 @@ class TsNativePluginBridge implements PluginNativeBridge {
       permissionsJson: jsonEncode(permissions),
       protocolsJson: jsonEncode(protocols),
       configJson: jsonEncode(config),
+      allowedHostsJson: jsonEncode(allowedHosts),
     );
     final decoded = jsonDecode(raw);
     if (decoded is Map<String, dynamic>) {
@@ -36,6 +38,16 @@ class TsNativePluginBridge implements PluginNativeBridge {
       );
     }
     return const PluginLoadResult(ok: false, error: 'invalid response');
+  }
+
+  @override
+  List<Map<String, dynamic>> pollUiEvents() {
+    final raw = TsNative.pluginPollUiEvents();
+    final decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return decoded.whereType<Map<String, dynamic>>().toList();
+    }
+    return const [];
   }
 
   @override

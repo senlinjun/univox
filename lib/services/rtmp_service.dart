@@ -22,6 +22,15 @@ typedef RtmpPublishFileFn =
       bool loopVideo,
       String token,
     );
+typedef RtmpPublishUrlFn =
+    bool Function(
+      int channelId,
+      String title,
+      String password,
+      String specJson,
+      String token,
+    );
+typedef RtmpSwitchUrlFn = bool Function(int channelId, String specJson);
 typedef RtmpPlayInitFn =
     bool Function(int channelId, String password, String token);
 typedef RtmpStopFn = bool Function(int channelId, String reason, String token);
@@ -38,6 +47,8 @@ class RtmpService extends ChangeNotifier {
   final RtmpRefreshStreamsFn _refreshStreamsFn;
   final RtmpPublishInitFn _publishInitFn;
   final RtmpPublishFileFn _publishFileFn;
+  final RtmpPublishUrlFn _publishUrlFn;
+  final RtmpSwitchUrlFn _switchUrlFn;
   final RtmpPlayInitFn _playInitFn;
   final RtmpStopFn _stopFn;
   final RtmpGetPushStatusFn _getPushStatusFn;
@@ -53,12 +64,17 @@ class RtmpService extends ChangeNotifier {
 
   final StreamController<RtmpStoppedEvent> _stoppedController =
       StreamController<RtmpStoppedEvent>.broadcast();
+  final StreamController<RtmpPushItemFinishedEvent>
+  _pushItemFinishedController =
+      StreamController<RtmpPushItemFinishedEvent>.broadcast();
 
   RtmpService._()
     : _getStreamsFn = TsNative.rtmpGetStreams,
       _refreshStreamsFn = TsNative.rtmpRefreshStreams,
       _publishInitFn = TsNative.rtmpPublishInit,
       _publishFileFn = TsNative.rtmpPublishFile,
+      _publishUrlFn = TsNative.rtmpPublishUrl,
+      _switchUrlFn = TsNative.rtmpSwitchUrl,
       _playInitFn = TsNative.rtmpPlayInit,
       _stopFn = TsNative.rtmpStop,
       _getPushStatusFn = TsNative.rtmpGetPushStatus;
@@ -69,6 +85,8 @@ class RtmpService extends ChangeNotifier {
     RtmpRefreshStreamsFn? refreshStreams,
     RtmpPublishInitFn? publishInit,
     RtmpPublishFileFn? publishFile,
+    RtmpPublishUrlFn? publishUrl,
+    RtmpSwitchUrlFn? switchUrl,
     RtmpPlayInitFn? playInit,
     RtmpStopFn? stop,
     RtmpGetPushStatusFn? getPushStatus,
@@ -76,6 +94,8 @@ class RtmpService extends ChangeNotifier {
        _refreshStreamsFn = refreshStreams ?? (() => true),
        _publishInitFn = publishInit ?? ((_, _, _, _) => true),
        _publishFileFn = publishFile ?? ((_, _, _, _, _, _) => true),
+       _publishUrlFn = publishUrl ?? ((_, _, _, _, _) => true),
+       _switchUrlFn = switchUrl ?? ((_, _) => true),
        _playInitFn = playInit ?? ((_, _, _) => true),
        _stopFn = stop ?? ((_, _, _) => true),
        _getPushStatusFn =
@@ -106,6 +126,9 @@ class RtmpService extends ChangeNotifier {
   RtmpPushStatus get pushStatus => _pushStatus;
 
   Stream<RtmpStoppedEvent> get stoppedEvents => _stoppedController.stream;
+
+  Stream<RtmpPushItemFinishedEvent> get pushItemFinishedEvents =>
+      _pushItemFinishedController.stream;
 
   RtmpStreamInfo? streamForChannel(int channelId) =>
       _streamsByChannel[channelId];
@@ -223,6 +246,18 @@ class RtmpService extends ChangeNotifier {
           notifyListeners();
         }
         break;
+
+      case 'rtmp_push_item_finished':
+        _pushItemFinishedController.add(
+          RtmpPushItemFinishedEvent(
+            channelId: (event['channel_id'] as num?)?.toInt() ?? 0,
+            streamId: (event['stream_id'] as String?) ?? '',
+            itemId: (event['item_id'] as String?) ?? '',
+            ok: (event['ok'] as bool?) ?? false,
+            error: event['error'] as String?,
+          ),
+        );
+        break;
     }
   }
 
@@ -263,6 +298,26 @@ class RtmpService extends ChangeNotifier {
       return RtmpResult<RtmpStreamTicket>.failure('Not connected');
     }
     return _awaitTicket(token, completer);
+  }
+
+  Future<RtmpResult<RtmpStreamTicket>> publishUrl({
+    required int channelId,
+    String title = '',
+    String password = '',
+    required Map<String, dynamic> spec,
+  }) async {
+    final token = _nextToken('pub_url');
+    final completer = Completer<RtmpResult<RtmpStreamTicket>>();
+    _pendingTickets[token] = completer;
+    if (!_publishUrlFn(channelId, title, password, jsonEncode(spec), token)) {
+      _pendingTickets.remove(token);
+      return RtmpResult<RtmpStreamTicket>.failure('Not connected');
+    }
+    return _awaitTicket(token, completer);
+  }
+
+  bool switchUrl({required int channelId, required Map<String, dynamic> spec}) {
+    return _switchUrlFn(channelId, jsonEncode(spec));
   }
 
   Future<RtmpResult<RtmpStreamTicket>> requestPlayTicket({

@@ -50,6 +50,11 @@ nnnoiseless = "0.5"
 # bindgen/libclang/cmake). `parallel` makes Runtime/Context Send + Sync and
 # updates QuickJS stack top automatically on Context::with.
 rquickjs = { version = "0.15", features = ["parallel"] }
+# Pure-Rust HTTPS client for plugin network requests and streaming fMP4/RTMP.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream"] }
+md-5 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
 
 # Android-only: cpal/oboe resolve the JVM through ndk-context and query
 # AudioTrack buffer sizes via JNI when building streams. The context is

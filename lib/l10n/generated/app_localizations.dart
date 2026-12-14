@@ -2851,6 +2851,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Store private files inside the plugin directory'**
   String get pluginPermStorage;
+
+  /// No description provided for @pluginPermNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Make outbound HTTP/HTTPS network requests'**
+  String get pluginPermNetwork;
+
+  /// No description provided for @pluginPermRtmpPublish.
+  ///
+  /// In en, this message translates to:
+  /// **'Publish remote video streams to VoxCore channels'**
+  String get pluginPermRtmpPublish;
+
+  /// No description provided for @pluginAllowedHostsAny.
+  ///
+  /// In en, this message translates to:
+  /// **'Allowed hosts: Any host'**
+  String get pluginAllowedHostsAny;
+
+  /// No description provided for @pluginAllowedHostsList.
+  ///
+  /// In en, this message translates to:
+  /// **'Allowed hosts: {hosts}'**
+  String pluginAllowedHostsList(String hosts);
+
+  /// No description provided for @pluginOpenPanel.
+  ///
+  /// In en, this message translates to:
+  /// **'Open plugin panel'**
+  String get pluginOpenPanel;
+
+  /// No description provided for @pluginCopiedText.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied to clipboard'**
+  String get pluginCopiedText;
+
+  /// No description provided for @pluginPanelClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get pluginPanelClose;
 }
 
 class _AppLocalizationsDelegate

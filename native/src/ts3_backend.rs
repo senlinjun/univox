@@ -2260,9 +2260,10 @@ async fn handle_command(
             refresh_own_perms(session).await;
         }
         // ── File transfers ───────────────────────────────────────────
-        Command::RtmpRefreshStreams => {}
+        Command::RtmpRefreshStreams | Command::RtmpSwitchUrl { .. } => {}
         Command::RtmpPublishInit { token, .. }
         | Command::RtmpPublishFile { token, .. }
+        | Command::RtmpPublishUrl { token, .. }
         | Command::RtmpPlayInit { token, .. } => {
             STATE.lock().push_event(TsEvent::RtmpTicket {
                 token,

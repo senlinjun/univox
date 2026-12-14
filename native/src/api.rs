@@ -3510,6 +3510,100 @@ async fn handle_command(
                 Err(e) => push_rtmp_ticket_err(&token, &e),
             }
         }
+        Command::RtmpPublishUrl {
+            cid,
+            title,
+            password,
+            spec_json,
+            token,
+        } => {
+            let spec: crate::rtmp_push::UrlSourceSpec = match serde_json::from_str(&spec_json) {
+                Ok(s) => s,
+                Err(e) => {
+                    let msg = format!("Invalid URL source JSON: {e}");
+                    crate::emit_event(TsEvent::RtmpTicket {
+                        token,
+                        ok: false,
+                        ticket: None,
+                        error: Some(msg.clone()),
+                        error_code: None,
+                    });
+                    crate::emit_event(TsEvent::RtmpPushState {
+                        status: crate::TsRtmpPushStatus {
+                            channel_id: cid as u32,
+                            state: "error".into(),
+                            error: Some(msg),
+                            ..crate::TsRtmpPushStatus::default()
+                        },
+                    });
+                    return false;
+                }
+            };
+            match session
+                .init_rtmp_publish(&ChannelId::from_u64(cid), &title, password.as_deref())
+                .await
+            {
+                Ok(ticket) => {
+                    let ts_ticket = rtmp_ticket_to_ts(&ticket);
+                    crate::emit_event(TsEvent::RtmpTicket {
+                        token,
+                        ok: true,
+                        ticket: Some(ts_ticket.clone()),
+                        error: None,
+                        error_code: None,
+                    });
+                    let sess_weak = Arc::downgrade(session);
+                    let on_stopped = Arc::new(move || {
+                        if let Some(sess) = sess_weak.upgrade() {
+                            RUNTIME.spawn(async move {
+                                let _ = sess
+                                    .stop_rtmp_stream(&ChannelId::from_u64(cid), None)
+                                    .await;
+                            });
+                        }
+                    });
+                    crate::rtmp_push::start_url_push(ts_ticket, spec, on_stopped);
+                }
+                Err(e) => {
+                    let msg = error_text(&e);
+                    push_rtmp_ticket_err(&token, &e);
+                    crate::emit_event(TsEvent::RtmpPushState {
+                        status: crate::TsRtmpPushStatus {
+                            channel_id: cid as u32,
+                            item_id: spec.item_id,
+                            state: "error".into(),
+                            error: Some(msg),
+                            ..crate::TsRtmpPushStatus::default()
+                        },
+                    });
+                }
+            }
+        }
+        Command::RtmpSwitchUrl { cid, spec_json } => {
+            match serde_json::from_str::<crate::rtmp_push::UrlSourceSpec>(&spec_json) {
+                Ok(spec) => {
+                    let item_id = spec.item_id.clone();
+                    if !crate::rtmp_push::switch_url_source(cid as u32, spec) {
+                        crate::emit_event(TsEvent::RtmpPushItemFinished {
+                            channel_id: cid as u32,
+                            stream_id: String::new(),
+                            item_id,
+                            ok: false,
+                            error: Some("No active RTMP URL push session to switch".into()),
+                        });
+                    }
+                }
+                Err(e) => {
+                    crate::emit_event(TsEvent::RtmpPushItemFinished {
+                        channel_id: cid as u32,
+                        stream_id: String::new(),
+                        item_id: String::new(),
+                        ok: false,
+                        error: Some(format!("Invalid switch URL source JSON: {e}")),
+                    });
+                }
+            }
+        }
         Command::RtmpPlayInit {
             cid,
             password,
@@ -5714,6 +5808,48 @@ pub extern "C" fn ts_rtmp_publish_file(
 }
 
 #[no_mangle]
+pub extern "C" fn ts_rtmp_publish_url(
+    cid: u32,
+    title: *const c_char,
+    password: *const c_char,
+    spec_json: *const c_char,
+    token: *const c_char,
+) -> u8 {
+    if !ft_ready() || token.is_null() || spec_json.is_null() {
+        return 0;
+    }
+    let token = unsafe { cstr_to_string(token) };
+    let spec_json = unsafe { cstr_to_string(spec_json) };
+    if token.is_empty() || spec_json.is_empty() {
+        return 0;
+    }
+    let title = unsafe { cstr_to_string(title) };
+    let password = ft_password(password);
+    try_send_cmd(Command::RtmpPublishUrl {
+        cid: cid as u64,
+        title,
+        password,
+        spec_json,
+        token,
+    }) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn ts_rtmp_switch_url(cid: u32, spec_json: *const c_char) -> u8 {
+    if !ft_ready() || spec_json.is_null() {
+        return 0;
+    }
+    let spec_json = unsafe { cstr_to_string(spec_json) };
+    if spec_json.is_empty() {
+        return 0;
+    }
+    try_send_cmd(Command::RtmpSwitchUrl {
+        cid: cid as u64,
+        spec_json,
+    }) as u8
+}
+
+#[no_mangle]
 pub extern "C" fn ts_rtmp_play_init(
     cid: u32,
     password: *const c_char,
@@ -6007,6 +6143,7 @@ pub extern "C" fn ts_plugin_load(
     permissions_json: *const c_char,
     protocols_json: *const c_char,
     config_json: *const c_char,
+    allowed_hosts_json: *const c_char,
 ) -> *mut c_char {
     let id = unsafe { cstr_to_string(id) };
     let version = unsafe { cstr_to_string(version) };
@@ -6015,6 +6152,11 @@ pub extern "C" fn ts_plugin_load(
     let permissions_json = unsafe { cstr_to_string(permissions_json) };
     let protocols_json = unsafe { cstr_to_string(protocols_json) };
     let config_json = unsafe { cstr_to_string(config_json) };
+    let allowed_hosts_json = if allowed_hosts_json.is_null() {
+        String::from("[]")
+    } else {
+        unsafe { cstr_to_string(allowed_hosts_json) }
+    };
 
     let res = match crate::plugin::load_plugin(
         &id,
@@ -6024,6 +6166,7 @@ pub extern "C" fn ts_plugin_load(
         &permissions_json,
         &protocols_json,
         &config_json,
+        &allowed_hosts_json,
     ) {
         Ok(()) => serde_json::json!({ "ok": true }),
         Err(err) => {
@@ -6032,6 +6175,11 @@ pub extern "C" fn ts_plugin_load(
         }
     };
     to_c_str(res.to_string())
+}
+
+#[no_mangle]
+pub extern "C" fn ts_plugin_poll_ui_events() -> *mut c_char {
+    to_c_str(crate::plugin::poll_ui_events_json())
 }
 
 #[no_mangle]
