@@ -1,4 +1,4 @@
-package com.senlinjun.nek0
+package com.senlinjun.univox
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -246,7 +246,7 @@ class KeepAliveService : Service() {
         // this app as a real media app. Without it, Android 14+ (especially
         // Android 15's 6h/24h mediaPlayback limit) stops the foreground
         // service after a while in the background, killing the process.
-        mediaSession = MediaSession(this, "NEk0").apply {
+        mediaSession = MediaSession(this, "Univox").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
                     // Media card "play" = away off + sound on (unmute input+output).
@@ -347,7 +347,7 @@ class KeepAliveService : Service() {
     private fun invokeDart(method: String, args: Map<String, Any>) {
         val engine = FlutterEngineCache.getInstance().get("teamspeak_engine") ?: return
         try {
-            MethodChannel(engine.dartExecutor.binaryMessenger, "com.senlinjun.nek0/service")
+            MethodChannel(engine.dartExecutor.binaryMessenger, "com.senlinjun.univox/service")
                 .invokeMethod(method, args)
         } catch (_: Exception) {}
     }

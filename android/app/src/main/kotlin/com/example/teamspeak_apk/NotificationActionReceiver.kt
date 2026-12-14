@@ -1,4 +1,4 @@
-package com.senlinjun.nek0
+package com.senlinjun.univox
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -9,9 +9,9 @@ import io.flutter.plugin.common.MethodChannel
 class NotificationActionReceiver : BroadcastReceiver() {
 
     companion object {
-        const val ACTION_TOGGLE_MUTE = "com.senlinjun.nek0.TOGGLE_MUTE"
-        const val ACTION_DISCONNECT = "com.senlinjun.nek0.DISCONNECT"
-        private const val CHANNEL = "com.senlinjun.nek0/service"
+        const val ACTION_TOGGLE_MUTE = "com.senlinjun.univox.TOGGLE_MUTE"
+        const val ACTION_DISCONNECT = "com.senlinjun.univox.DISCONNECT"
+        private const val CHANNEL = "com.senlinjun.univox/service"
     }
 
     override fun onReceive(context: Context, intent: Intent) {

@@ -1,4 +1,4 @@
-# NEk0 ProGuard/R8 rules.
+# Univox ProGuard/R8 rules.
 #
 # The app's Android code is a thin host (Activity + foreground service +
 # notification receiver) driven by the Flutter engine and a Rust .so loaded

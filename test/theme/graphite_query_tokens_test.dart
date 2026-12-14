@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/theme/graphite_query_tokens.dart';
-import 'package:NEk0/theme/graphite_query_widgets.dart';
+import 'package:univox/theme/graphite_query_tokens.dart';
+import 'package:univox/theme/graphite_query_widgets.dart';
 
 void main() {
   test('GraphiteColors tokens match DESIGN.md exactly', () {

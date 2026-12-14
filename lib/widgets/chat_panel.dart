@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/chat_message.dart';
 import '../models/ts_state.dart';
+import '../plugins/plugin_manager.dart';
 import '../theme/graphite_query_tokens.dart';
 import '../theme/graphite_query_widgets.dart';
 import 'ts_rich_text.dart';
@@ -48,9 +49,24 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
 
-    final conversation = ref.read(
-      tsConnectionProvider.select((s) => s.selectedConversation),
-    );
+    final conn = ref.read(tsConnectionProvider);
+    final conversation = conn.selectedConversation;
+    if (text.startsWith('/')) {
+      final handled = ref
+          .read(pluginManagerProvider.notifier)
+          .tryHandleSlashCommand(
+            rawText: text,
+            conversation: conversation,
+            activeProtocol: conn.activeProtocol.wireValue,
+            onSystemMessage: _notifier.appendSystemMessage,
+          );
+      if (handled) {
+        _controller.clear();
+        _scrollToBottom();
+        return;
+      }
+    }
+
     if (conversation.startsWith('pm:')) {
       _notifier.sendPrivateMessage(int.parse(conversation.substring(3)), text);
     } else if (conversation == 'server') {
@@ -150,6 +166,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
       children: [
         const GraphiteSheetHandle(),
         _buildConversationTabs(conn, al),
+        _buildSlashHintBar(conn),
         const GraphiteHairline(),
         Expanded(
           child: messages.isEmpty
@@ -165,6 +182,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
                       _buildMessageTile(context, messages[index], conn),
                 ),
         ),
+        _buildSlashHintBar(conn),
         const GraphiteHairline(),
         Container(
           color: GraphiteColors.canvas,
@@ -203,6 +221,53 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSlashHintBar(TsConnectionState conn) {
+    final commands = ref
+        .watch(pluginManagerProvider)
+        .commandsFor(conn.activeProtocol.wireValue);
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _controller,
+      builder: (context, value, _) {
+        final txt = value.text;
+        if (!txt.startsWith('/') || txt.contains(' ')) {
+          return const SizedBox.shrink();
+        }
+        final prefix = txt.substring(1).toLowerCase();
+        final matches = <String>[
+          if ('help'.startsWith(prefix)) 'help',
+          for (final c in commands)
+            if (c.command.name.toLowerCase().startsWith(prefix)) c.command.name,
+        ];
+        if (matches.isEmpty) return const SizedBox.shrink();
+        return Container(
+          height: 38,
+          color: GraphiteColors.canvas,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: matches.length,
+            separatorBuilder: (_, __) =>
+                const SizedBox(width: GraphiteSpacing.chipGap),
+            itemBuilder: (_, idx) {
+              final cmd = matches[idx];
+              return GraphiteChip(
+                label: '/$cmd',
+                style: GraphiteChipStyle.outlined,
+                onTap: () {
+                  final next = '/$cmd ';
+                  _controller.value = TextEditingValue(
+                    text: next,
+                    selection: TextSelection.collapsed(offset: next.length),
+                  );
+                },
+              );
+            },
+          ),
+        );
+      },
     );
   }
 

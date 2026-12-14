@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File, Platform;
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +10,6 @@ import '../models/app_locale.dart';
 import '../models/channel.dart';
 import '../models/client.dart';
 import '../models/chat_message.dart';
-import '../models/entry_sound_settings.dart';
 import '../models/notification_settings.dart';
 import '../models/perm.dart';
 import '../models/recording_settings.dart';
@@ -18,15 +17,14 @@ import '../models/roster_parser.dart';
 import '../models/server.dart';
 import '../models/vad_settings.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../plugins/plugin_manager.dart';
 import '../services/ts_ffi.dart';
 import '../services/audio_service.dart';
 import '../services/avatar_cache.dart';
-import '../services/entry_sound_service.dart';
 import '../services/foreground_service.dart';
 import '../services/ft_service.dart';
 import '../services/recording_service.dart';
 import '../services/rtmp_service.dart';
-import '../services/sfx_service.dart';
 
 // ─── Immutable State ────────────────────────────────────────────────
 
@@ -114,10 +112,13 @@ class TsConnectionState {
   /// classifies known WASAPI HRESULTs into a localized hint.
   final String? micError;
 
-  /// Active backend protocol reported on `connected` (`ts3` or `univox`).
+  /// Active backend protocol reported on `connected` (`ts3` or `voxcore`).
   final ServerProtocol activeProtocol;
 
-  bool get isUnivox => activeProtocol == ServerProtocol.univox;
+  /// Transient snackbar/toast message posted by a plugin via `univox.toast()`.
+  final String? pluginToastMessage;
+
+  bool get isVoxCore => activeProtocol == ServerProtocol.voxcore;
   bool get isTs3 => activeProtocol == ServerProtocol.ts3;
 
   const TsConnectionState({
@@ -153,6 +154,7 @@ class TsConnectionState {
     this.micRms = 0.0,
     this.micError,
     this.activeProtocol = ServerProtocol.ts3,
+    this.pluginToastMessage,
   });
 
   TsConnectionState copyWith({
@@ -188,6 +190,7 @@ class TsConnectionState {
     double? micRms,
     Object? micError = _sentinel,
     ServerProtocol? activeProtocol,
+    Object? pluginToastMessage = _sentinel,
   }) => TsConnectionState(
     connected: connected ?? this.connected,
     connecting: connecting ?? this.connecting,
@@ -227,6 +230,9 @@ class TsConnectionState {
     micRms: micRms ?? this.micRms,
     micError: micError == _sentinel ? this.micError : micError as String?,
     activeProtocol: activeProtocol ?? this.activeProtocol,
+    pluginToastMessage: pluginToastMessage == _sentinel
+        ? this.pluginToastMessage
+        : pluginToastMessage as String?,
   );
 }
 
@@ -347,7 +353,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
   final Map<int, String> _channelPasswords = {};
   // Id of the server whose one-time privilege key (token) was submitted with
   // the current connect attempt; cleared from the server entry when a TS3
-  // connection succeeds (kept on Univox because admin_token is reusable).
+  // connection succeeds (kept on VoxCore because admin_token is reusable).
   String? _pendingTokenServerId;
   // True when the current connect attempt carried a pre-filled token in
   // clientinit — suppresses the post-connect privilege-key prompt for that
@@ -596,37 +602,6 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     }
   }
 
-  /// Fires the user's entry sound ~1s after connect (once the channel join
-  /// has settled): the Rust core broadcasts it into the current channel as
-  /// paced voice packets and echoes it locally. A disconnect before the
-  /// timer fires (or a file that vanished) skips the play silently — the
-  /// sound is a nicety, never worth an error surface.
-  void _scheduleEntrySound() {
-    final settings = ref.read(entrySoundSettingsProvider);
-    if (!settings.enabled ||
-        settings.soundName == null ||
-        settings.soundName!.isEmpty) {
-      return;
-    }
-    Timer(const Duration(seconds: 1), () async {
-      if (!state.connected) return;
-      try {
-        final path = await EntrySoundService.soundPath();
-        if (path == null) return;
-        final bytes = await File(path).readAsBytes();
-        final rc = SfxService.playEntrySound(
-          bytes,
-          localEcho: settings.playLocally,
-        );
-        if (rc != 0) {
-          debugPrint('entry sound not played: rc=$rc');
-        }
-      } catch (e) {
-        debugPrint('entry sound failed: $e');
-      }
-    });
-  }
-
   void _handleEvent(Map<String, dynamic> event) {
     final type = event['type'] as String;
     debugPrint('TS: event $type');
@@ -658,9 +633,9 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
             ? ownClient.channelId
             : null;
 
-        final isUnivox = (event['protocol'] as String?) == 'univox';
-        final resolvedProtocol = isUnivox
-            ? ServerProtocol.univox
+        final isVoxCore = (event['protocol'] as String?) == 'voxcore';
+        final resolvedProtocol = isVoxCore
+            ? ServerProtocol.voxcore
             : ServerProtocol.ts3;
 
         state = state.copyWith(
@@ -680,11 +655,11 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         );
 
         // TS3 privilege keys are one-time, so drop them on TS3 connect;
-        // Univox admin_token is reusable across sessions, so preserve it.
+        // VoxCore admin_token is reusable across sessions, so preserve it.
         final tokenServerId = _pendingTokenServerId;
         _pendingTokenServerId = null;
         _clientinitTokenSubmitted = false;
-        if (!isUnivox && tokenServerId != null) {
+        if (!isVoxCore && tokenServerId != null) {
           final servers = ref.read(serverListProvider).servers;
           final idx = servers.indexWhere((s) => s.id == tokenServerId);
           if (idx >= 0) {
@@ -694,7 +669,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
           }
         }
 
-        if (isUnivox) {
+        if (isVoxCore) {
           RtmpService.instance.syncFromNative();
         } else {
           RtmpService.instance.reset();
@@ -730,14 +705,12 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
         // Battery-optimization exemption is requested AFTER the first-connect
         // OEM guide dialog (server_screen._maybeShowOemGuide), so the user
         // knows why the system settings page opens.
-        if (!isUnivox) {
+        if (!isVoxCore) {
           _saveIdentity();
         }
         // Pull our own directly-assigned permissions (clientpermlist answer
         // is requested by the Rust side on connect; read it back now).
         refreshOwnPerms();
-        // Entertainment: broadcast the user's entry sound into the channel.
-        _scheduleEntrySound();
         // The server's preset text (welcome message / host message) as a
         // system line in the server conversation.
         final preset = systemMessageText(
@@ -910,7 +883,7 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
       case 'channels_updated':
         // Re-fetch channels and clients from Rust cache. The merge keeps a
         // usable roster alive across the brief empty-mirror window while
-        // univox rebuilds it around a temporary reconnect.
+        // VoxCore rebuilds it around a temporary reconnect.
         final newChannels = mergeChannelRoster(
           state.channels,
           parseChannelRoster(TsNative.getChannels()),
@@ -1008,6 +981,22 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
           }
         }
         break;
+
+      case 'plugin_host_call':
+      case 'plugin_fault':
+        ref
+            .read(pluginManagerProvider.notifier)
+            .handleRustPluginEvent(
+              event,
+              onSystemMessage: appendSystemMessage,
+              onNotify: (title, body) {
+                ForegroundService.notify(title: title, body: body);
+              },
+              onToast: (msg) {
+                state = state.copyWith(pluginToastMessage: msg);
+              },
+            );
+        break;
     }
   }
 
@@ -1032,6 +1021,14 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     if (allowed) {
       ForegroundService.notify(title: state.serverName, body: text);
     }
+  }
+
+  void appendSystemMessage(String conversationId, String text) {
+    _appendSystemMessage(conversationId, text);
+  }
+
+  void clearPluginToast() {
+    state = state.copyWith(pluginToastMessage: null);
   }
 
   /// Appends a system (event-driven) chat line. Opens the conversation tab

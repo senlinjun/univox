@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/services/ft_service.dart';
+import 'package:univox/services/ft_service.dart';
 
 void main() {
   group('TransferJob.progress', () {

@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="resource/logo.png" alt="NEk0 logo" width="128" height="128">
+  <img src="resource/logo.png" alt="Univox logo" width="128" height="128">
 </p>
 
-<h1 align="center">NEk0</h1>
+<h1 align="center">Univox</h1>
 <p align="center">A TeamSpeak 3 client for Android, Windows &amp; Linux built with Flutter &amp; Rust</p>
 
 <p align="center">
   <a href="README_ZH.md">中文</a> ·
-  <a href="https://github.com/senlinjun/univox">univox</a>
+  <a href="https://github.com/senlinjun/voxcore">VoxCore</a>
 </p>
 
 ---
@@ -41,7 +41,7 @@
 | Layer | Stack |
 |---|---|
 | UI | Flutter (Dart) + Riverpod |
-| Protocol & codec | Rust ([univox](https://github.com/senlinjun/univox), `opus-rs`) |
+| Protocol & codec | Rust ([VoxCore](https://github.com/senlinjun/voxcore), `opus-rs`) |
 | Playback | Rust (`cpal` — continuous output stream, silence when idle) |
 | Mic capture | Android: Kotlin (`AudioRecord`) → EventChannel → Dart → FFI → Rust<br>Windows/Linux: Rust (`cpal` input stream) → encode/send pipeline |
 | Background persistence | `KeepAliveService` (foreground service + `MediaSession`, Android) |
@@ -51,7 +51,7 @@ Flutter (Dart)                  Rust (Native .so)
 ─────────────                  ─────────────────
 lib/services/ts_ffi.dart  ←FFI→  native/src/api.rs
 lib/services/audio_service.dart  native/src/lib.rs
-lib/models/ts_state.dart         (univox + opus-rs + tokio)
+lib/models/ts_state.dart         (VoxCore + opus-rs + tokio)
 
 Kotlin (Android only)
 ─────────────────────
@@ -106,7 +106,7 @@ cp target/x86_64-linux-android/release/libtsclient.so ../android/app/src/main/jn
 sudo apt install libasound2-dev libgtk-3-dev ninja-build   # build deps
 python3 pre_build.py linux     # host-builds the Rust core into native/prebuilt/linux/
 flutter build linux --release  # bundle: build/linux/x64/release/bundle/
-./build/linux/x64/release/bundle/nek0
+./build/linux/x64/release/bundle/univox
 ```
 
 The bundle's CMake step picks up `native/prebuilt/linux/libtsclient.so` and installs it
@@ -117,10 +117,10 @@ into `<bundle>/lib/`, where `ts_ffi.dart` loads it from at runtime.
 ```powershell
 python3 pre_build.py windows   # builds tsclient.dll into native/prebuilt/windows/ (Windows host only)
 flutter build windows --release
-build\windows\x64\runner\Release\nek0.exe
+build\windows\x64\runner\Release\univox.exe
 ```
 
-The CMake build copies `tsclient.dll` next to `nek0.exe`, which is where `ts_ffi.dart`
+The CMake build copies `tsclient.dll` next to `univox.exe`, which is where `ts_ffi.dart`
 loads it from at runtime.
 
 ## Debug
@@ -130,7 +130,7 @@ adb logcat | grep flutter          # Flutter logs
 adb logcat | grep RustStdouterr    # Rust logs
 adb logcat | grep -E "cpal|opus"   # Audio logs
 adb shell dumpsys media_session    # Media session active/playing (keep-alive)
-adb shell dumpsys activity services com.senlinjun.nek0  # Foreground service state
+adb shell dumpsys activity services com.senlinjun.univox  # Foreground service state
 ```
 
 ## Permissions
@@ -225,7 +225,7 @@ my-pack.zip
 ## Project Structure
 
 ```
-Nek0/
+Univox/
 ├── android/app/src/main/
 │   ├── jniLibs/                    # Pre-built .so files (gitignored, built by pre_build.py)
 │   ├── kotlin/.../MainActivity.kt  # Mic capture (AudioRecord), platform channels
@@ -241,7 +241,7 @@ Nek0/
 ├── linux/                          # Flutter Linux runner (bundles native/prebuilt/linux/)
 ├── windows/                        # Flutter Windows runner (bundles native/prebuilt/windows/)
 ├── native/                         # Rust
-│   ├── Cargo.toml                  # univox-core/ts3/ts3-proto (git, pinned rev)
+│   ├── Cargo.toml                  # voxcore-core/ts3/ts3-proto (git, pinned rev)
 │   ├── prebuilt/                   # Desktop artifacts (gitignored, built by pre_build.py)
 │   └── src/
 │       ├── lib.rs                  # State, types, command queue
@@ -261,4 +261,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-For educational use. [univox](https://github.com/senlinjun/univox) and its dependencies keep their own licenses.
+For educational use. [VoxCore](https://github.com/senlinjun/voxcore) and its dependencies keep their own licenses.

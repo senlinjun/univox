@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/models/server.dart';
+import 'package:univox/models/server.dart';
 
 Server server(String address, {int? voicePort}) => Server(
   id: 's',
@@ -67,7 +67,7 @@ void main() {
         serverQueryPort: 10011,
         serverQuerySshPort: 10022,
         fileTransferPort: 30033,
-        protocol: ServerProtocol.univox,
+        protocol: ServerProtocol.voxcore,
       );
       final back = Server.fromJson(s.toJson());
       expect(back.id, s.id);
@@ -81,7 +81,7 @@ void main() {
       expect(back.serverQueryPort, s.serverQueryPort);
       expect(back.serverQuerySshPort, s.serverQuerySshPort);
       expect(back.fileTransferPort, s.fileTransferPort);
-      expect(back.protocol, ServerProtocol.univox);
+      expect(back.protocol, ServerProtocol.voxcore);
       expect(back.toJson(), s.toJson());
     });
 

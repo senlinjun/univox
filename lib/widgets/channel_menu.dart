@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/channel.dart';
 import '../models/rtmp_stream.dart';
+import '../plugins/plugin_manager.dart';
+import '../plugins/ui/plugin_icon_resolver.dart';
 import '../theme/graphite_query_tokens.dart';
 import '../theme/graphite_query_widgets.dart';
 
@@ -34,6 +36,7 @@ Future<String?> showChannelMenu(
   RtmpStreamInfo? activeStream,
   bool canStopStream = false,
   bool showRtmpActions = false,
+  List<ResolvedPluginAction> pluginActions = const [],
 }) async {
   final al = AppLocalizations.of(context);
   return showModalBottomSheet<String>(
@@ -139,6 +142,16 @@ Future<String?> showChannelMenu(
                   al.menuDeleteChannel,
                   channelMenuDelete,
                 ),
+              if (pluginActions.isNotEmpty) ...[
+                const GraphiteHairline(),
+                for (final item in pluginActions)
+                  _menuRow(
+                    ctx,
+                    resolvePluginIcon(item.action.icon),
+                    item.action.label,
+                    'plugin:${item.pluginId}:${item.action.id}',
+                  ),
+              ],
               const SizedBox(height: 8),
             ],
           ),

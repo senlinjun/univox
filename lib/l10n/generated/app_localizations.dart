@@ -311,7 +311,7 @@ abstract class AppLocalizations {
   /// No description provided for @keepAliveBody.
   ///
   /// In en, this message translates to:
-  /// **'To stay online in the background like a music player, allow NEk0 to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow NEk0 to auto-start\n• Background power management: allow background running'**
+  /// **'To stay online in the background like a music player, allow Univox to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow Univox to auto-start\n• Background power management: allow background running'**
   String get keepAliveBody;
 
   /// No description provided for @talking.
@@ -1115,14 +1115,14 @@ abstract class AppLocalizations {
   /// No description provided for @updateAvailableBody.
   ///
   /// In en, this message translates to:
-  /// **'NEk0 {version} is available.\n\nDownload and install it now?'**
+  /// **'Univox {version} is available.\n\nDownload and install it now?'**
   String updateAvailableBody(String version);
 
-  /// No description provided for @updatingNek0.
+  /// No description provided for @updatingUnivox.
   ///
   /// In en, this message translates to:
-  /// **'Updating NEk0'**
-  String get updatingNek0;
+  /// **'Updating Univox'**
+  String get updatingUnivox;
 
   /// No description provided for @downloading.
   ///
@@ -2105,19 +2105,19 @@ abstract class AppLocalizations {
   /// No description provided for @closeDialogTitle.
   ///
   /// In en, this message translates to:
-  /// **'Close NEk0'**
+  /// **'Close Univox'**
   String get closeDialogTitle;
 
   /// No description provided for @closeDialogBody.
   ///
   /// In en, this message translates to:
-  /// **'Do you want to quit NEk0, or keep it running in the system tray?'**
+  /// **'Do you want to quit Univox, or keep it running in the system tray?'**
   String get closeDialogBody;
 
   /// No description provided for @closeDialogConnectedBody.
   ///
   /// In en, this message translates to:
-  /// **'You are still connected — quitting will leave the server. You can also keep NEk0 running in the tray.'**
+  /// **'You are still connected — quitting will leave the server. You can also keep Univox running in the tray.'**
   String get closeDialogConnectedBody;
 
   /// No description provided for @closeDialogQuit.
@@ -2141,7 +2141,7 @@ abstract class AppLocalizations {
   /// No description provided for @trayMenuShow.
   ///
   /// In en, this message translates to:
-  /// **'Show NEk0'**
+  /// **'Show Univox'**
   String get trayMenuShow;
 
   /// No description provided for @trayMenuDisconnect.
@@ -2153,7 +2153,7 @@ abstract class AppLocalizations {
   /// No description provided for @trayMenuQuit.
   ///
   /// In en, this message translates to:
-  /// **'Quit NEk0'**
+  /// **'Quit Univox'**
   String get trayMenuQuit;
 
   /// No description provided for @recordingTitle.
@@ -2273,7 +2273,7 @@ abstract class AppLocalizations {
   /// No description provided for @recordingSaveDirDefault.
   ///
   /// In en, this message translates to:
-  /// **'Default (Downloads/NEk0/Recordings)'**
+  /// **'Default (Downloads/Univox/Recordings)'**
   String get recordingSaveDirDefault;
 
   /// No description provided for @recordingSaveDirPick.
@@ -2588,11 +2588,269 @@ abstract class AppLocalizations {
   /// **'TeamSpeak 3'**
   String get protocolTs3;
 
-  /// No description provided for @protocolUnivox.
+  /// No description provided for @protocolVoxCore.
   ///
   /// In en, this message translates to:
-  /// **'Univox'**
-  String get protocolUnivox;
+  /// **'VoxCore'**
+  String get protocolVoxCore;
+
+  /// No description provided for @pluginsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugins'**
+  String get pluginsTitle;
+
+  /// No description provided for @pluginsManage.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage plugins'**
+  String get pluginsManage;
+
+  /// No description provided for @pluginsCountSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{enabled} enabled · {total} installed'**
+  String pluginsCountSummary(int enabled, int total);
+
+  /// No description provided for @pluginsImport.
+  ///
+  /// In en, this message translates to:
+  /// **'Import plugin (.zip)'**
+  String get pluginsImport;
+
+  /// No description provided for @pluginsRestoreBundled.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore bundled plugins'**
+  String get pluginsRestoreBundled;
+
+  /// No description provided for @pluginsRestored.
+  ///
+  /// In en, this message translates to:
+  /// **'Bundled plugins restored'**
+  String get pluginsRestored;
+
+  /// No description provided for @pluginsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No plugins installed'**
+  String get pluginsEmpty;
+
+  /// No description provided for @pluginsEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Import a .zip plugin package to extend Univox.'**
+  String get pluginsEmptyHint;
+
+  /// No description provided for @pluginBundledBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Bundled'**
+  String get pluginBundledBadge;
+
+  /// No description provided for @pluginActiveStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Running'**
+  String get pluginActiveStatus;
+
+  /// No description provided for @pluginDisabledStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Disabled'**
+  String get pluginDisabledStatus;
+
+  /// No description provided for @pluginFaultStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Error'**
+  String get pluginFaultStatus;
+
+  /// No description provided for @pluginProtocolAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All protocols'**
+  String get pluginProtocolAll;
+
+  /// No description provided for @pluginProtocolRestricted.
+  ///
+  /// In en, this message translates to:
+  /// **'Protocols: {protocols}'**
+  String pluginProtocolRestricted(String protocols);
+
+  /// No description provided for @pluginPermissionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Permissions'**
+  String get pluginPermissionsTitle;
+
+  /// No description provided for @pluginElevatedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Elevated'**
+  String get pluginElevatedBadge;
+
+  /// No description provided for @pluginSettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings'**
+  String get pluginSettingsTitle;
+
+  /// No description provided for @pluginLogsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Logs'**
+  String get pluginLogsTitle;
+
+  /// No description provided for @pluginLogsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No log entries yet'**
+  String get pluginLogsEmpty;
+
+  /// No description provided for @pluginLogsRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get pluginLogsRefresh;
+
+  /// No description provided for @pluginLogsClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get pluginLogsClear;
+
+  /// No description provided for @pluginUninstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Uninstall plugin'**
+  String get pluginUninstall;
+
+  /// No description provided for @pluginUninstallConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Uninstall \"{name}\" and delete its private data?'**
+  String pluginUninstallConfirm(String name);
+
+  /// No description provided for @pluginImportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Install plugin?'**
+  String get pluginImportTitle;
+
+  /// No description provided for @pluginImportConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Install'**
+  String get pluginImportConfirm;
+
+  /// No description provided for @pluginImportSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed \"{name}\"'**
+  String pluginImportSuccess(String name);
+
+  /// No description provided for @pluginImportInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid plugin package: {error}'**
+  String pluginImportInvalid(String error);
+
+  /// No description provided for @pluginFileNotSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'No file selected'**
+  String get pluginFileNotSelected;
+
+  /// No description provided for @pluginFilePick.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose file'**
+  String get pluginFilePick;
+
+  /// No description provided for @pluginFilePreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Preview'**
+  String get pluginFilePreview;
+
+  /// No description provided for @pluginFileClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get pluginFileClear;
+
+  /// No description provided for @pluginFileInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported audio file (use 16-bit or float32 WAV)'**
+  String get pluginFileInvalid;
+
+  /// No description provided for @pluginActionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugin actions'**
+  String get pluginActionsTitle;
+
+  /// No description provided for @pluginSlashCommandsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Commands'**
+  String get pluginSlashCommandsHint;
+
+  /// No description provided for @pluginPermEventsRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Read server, channel, member, and chat events'**
+  String get pluginPermEventsRead;
+
+  /// No description provided for @pluginPermChatSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send channel, server, and private messages'**
+  String get pluginPermChatSend;
+
+  /// No description provided for @pluginPermCommands.
+  ///
+  /// In en, this message translates to:
+  /// **'Register chat /commands'**
+  String get pluginPermCommands;
+
+  /// No description provided for @pluginPermModeration.
+  ///
+  /// In en, this message translates to:
+  /// **'Poke, move, or kick members'**
+  String get pluginPermModeration;
+
+  /// No description provided for @pluginPermNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Show system notifications and toasts'**
+  String get pluginPermNotifications;
+
+  /// No description provided for @pluginPermAudioSfx.
+  ///
+  /// In en, this message translates to:
+  /// **'Play local WAV sound effects'**
+  String get pluginPermAudioSfx;
+
+  /// No description provided for @pluginPermAudioInject.
+  ///
+  /// In en, this message translates to:
+  /// **'Broadcast WAV audio clips into voice channels'**
+  String get pluginPermAudioInject;
+
+  /// No description provided for @pluginPermAudioDsp.
+  ///
+  /// In en, this message translates to:
+  /// **'Process live microphone and playback audio streams'**
+  String get pluginPermAudioDsp;
+
+  /// No description provided for @pluginPermStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Store private files inside the plugin directory'**
+  String get pluginPermStorage;
 }
 
 class _AppLocalizationsDelegate

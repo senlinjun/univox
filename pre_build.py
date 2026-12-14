@@ -47,12 +47,25 @@ def setup_ndk_env():
         sys.exit(1)
 
     host = detect_ndk_host()
-    bin_dir = os.path.join(ndk, "toolchains", "llvm", "prebuilt", host, "bin")
+    llvm_root = os.path.join(ndk, "toolchains", "llvm", "prebuilt", host)
+    bin_dir = os.path.join(llvm_root, "bin")
+    sysroot = os.path.join(llvm_root, "sysroot")
 
     if not os.path.isdir(bin_dir):
         print(f"ERROR: NDK bin directory not found: {bin_dir}")
         print(f"  Check that ANDROID_NDK_HOME points to a valid NDK installation.")
         sys.exit(1)
+
+    # Auto-detect NDK-bundled libclang for bindgen (e.g. rquickjs-sys on Android)
+    # when not already configured; NDK r27d strips libclang so CI uses system libclang-dev.
+    if "LIBCLANG_PATH" not in os.environ:
+        libclang_name = "libclang.dll" if sys.platform == "win32" else (
+            "libclang.dylib" if sys.platform == "darwin" else "libclang.so"
+        )
+        for cand_dir in (os.path.join(llvm_root, "lib"), bin_dir):
+            if os.path.exists(os.path.join(cand_dir, libclang_name)):
+                os.environ["LIBCLANG_PATH"] = cand_dir
+                break
 
     # Add NDK bin to PATH so cc crate can find compilers by name
     os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
@@ -83,6 +96,9 @@ def setup_ndk_env():
         # Cargo linker — uppercase target with _ separators
         cargo_target = prefix.upper()
         os.environ[f"CARGO_TARGET_{cargo_target}_LINKER"] = clang
+        bindgen_args_key = f"BINDGEN_EXTRA_CLANG_ARGS_{prefix}"
+        if bindgen_args_key not in os.environ and os.path.isdir(sysroot):
+            os.environ[bindgen_args_key] = f"--sysroot={sysroot} --target={ndk_prefix}{api}"
 
     print(f"NDK toolchain configured from: {ndk}")
     print(f"  Host: {host}")

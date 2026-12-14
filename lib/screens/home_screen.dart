@@ -145,7 +145,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         children: [
           const GraphiteAsterisk(size: 15),
           const SizedBox(width: 8),
-          Text('NEk0', style: GraphiteType.navTitle()),
+          Text('Univox', style: GraphiteType.navTitle()),
         ],
       ),
       trailing: Row(
@@ -191,7 +191,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           children: [
             const SizedBox(height: 36),
             GraphiteAccentHeading(
-              leadingText: 'NEk0 ',
+              leadingText: 'Univox ',
               accentText: al.voice,
               subtitle: 'TeamSpeak 3',
               fontSize: 40,
@@ -246,7 +246,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 GraphiteAccentHeading(
-                  leadingText: 'NEk0 ',
+                  leadingText: 'Univox ',
                   accentText: al.chatServer,
                   subtitle: '${servers.length} · ${servers.first.nickname}',
                   fontSize: 30,

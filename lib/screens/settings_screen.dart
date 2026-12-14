@@ -10,15 +10,16 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/app_locale.dart';
 import '../models/background_settings.dart';
-import '../models/entry_sound_settings.dart';
 import '../models/notification_settings.dart';
 import '../models/recording_settings.dart';
 import '../models/ts_state.dart';
 import '../models/vad_settings.dart';
 import '../models/window_settings.dart';
+import '../plugins/plugin_manager.dart';
+import '../plugins/ui/plugin_detail_screen.dart';
+import '../plugins/ui/plugin_manager_screen.dart';
 import '../services/audio_service.dart';
 import '../services/background_service.dart';
-import '../services/entry_sound_service.dart';
 import '../services/foreground_service.dart';
 import '../services/mic_error.dart';
 import '../services/ota_service.dart';
@@ -37,7 +38,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   static const _languageOptions = ['system', 'en', 'zh'];
-  static const _githubUrl = 'https://github.com/senlinjun/NEk0';
+  static const _githubUrl = 'https://github.com/senlinjun/Univox';
 
   final OtaSettings _ota = OtaSettings();
   bool _otaLoaded = false;
@@ -680,156 +681,104 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Widget _buildEntrySoundModule(BuildContext context, AppLocalizations al) {
-    final entry = ref.watch(entrySoundSettingsProvider);
-    final configured = entry.soundName != null && entry.soundName!.isNotEmpty;
+  Widget _buildPluginsModule(BuildContext context, AppLocalizations al) {
+    final pluginState = ref.watch(pluginManagerProvider);
+    final enabledCount = pluginState.plugins.where((p) => p.enabled).length;
+    final configurable = pluginState.plugins
+        .where((p) => p.enabled && p.manifest.settings.isNotEmpty)
+        .toList();
+    final summary = al.pluginsCountSummary(
+      enabledCount,
+      pluginState.plugins.length,
+    );
 
     return GraphiteModule(
-      title: al.entrySound,
+      title: al.pluginsTitle,
       collapsible: true,
       initiallyExpanded: false,
-      collapsedSummary: configured ? entry.soundName! : al.entrySoundNone,
+      trailingMeta: '${pluginState.plugins.length}',
+      collapsedSummary: summary,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                Icons.campaign_outlined,
-                color: configured
-                    ? GraphiteColors.ink
-                    : GraphiteColors.secondary,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  configured ? entry.soundName! : al.entrySoundNone,
-                  style: GraphiteType.rowLabel(
-                    color: configured
-                        ? GraphiteColors.ink
-                        : GraphiteColors.secondary,
+          InkWell(
+            borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const PluginManagerScreen()),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.extension_outlined,
+                    color: GraphiteColors.ink,
+                    size: 20,
                   ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (configured)
-                IconButton(
-                  icon: const Icon(Icons.play_circle_outline, size: 20),
-                  color: GraphiteColors.ink,
-                  tooltip: al.entrySoundPreview,
-                  onPressed: _previewEntrySound,
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const GraphiteHairline(),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      al.entrySoundEnabled,
-                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          al.pluginsManage,
+                          style: GraphiteType.rowLabel(
+                            color: GraphiteColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(summary, style: GraphiteType.meta(fontSize: 12)),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      al.entrySoundDesc,
-                      style: GraphiteType.meta(fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              Switch(
-                value: entry.enabled,
-                onChanged: (v) =>
-                    ref.read(entrySoundSettingsProvider.notifier).setEnabled(v),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const GraphiteHairline(),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      al.entrySoundLocalEcho,
-                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      al.entrySoundLocalEchoDesc,
-                      style: GraphiteType.meta(fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              Switch(
-                value: entry.playLocally,
-                onChanged: (v) => ref
-                    .read(entrySoundSettingsProvider.notifier)
-                    .setPlayLocally(v),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (configured)
-            GraphitePillPair.compact(
-              ghostLabel: al.entrySoundClear,
-              onGhost: _clearEntrySound,
-              primaryLabel: al.entrySoundPick,
-              onPrimary: _pickEntrySound,
-            )
-          else
-            SizedBox(
-              width: double.infinity,
-              child: GraphitePillButton.compact(
-                icon: Icons.library_music_outlined,
-                label: al.entrySoundPick,
-                variant: GraphitePillVariant.ghost,
-                onPressed: _pickEntrySound,
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: GraphiteColors.secondary,
+                  ),
+                ],
               ),
             ),
+          ),
+          for (final p in configurable) ...[
+            const SizedBox(height: 10),
+            const GraphiteHairline(),
+            const SizedBox(height: 10),
+            InkWell(
+              borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => PluginDetailScreen(pluginId: p.manifest.id),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.tune_rounded,
+                      size: 18,
+                      color: GraphiteColors.secondary,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        p.manifest.name,
+                        style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                      ),
+                    ),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: GraphiteColors.secondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
-  }
-
-  Future<void> _pickEntrySound() async {
-    final al = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await EntrySoundService.pickAndStore();
-    if (result.code == EntrySoundService.cancelled) return;
-    if (result.code != 0) {
-      messenger.showSnackBar(SnackBar(content: Text(al.entrySoundInvalid)));
-      return;
-    }
-    await ref
-        .read(entrySoundSettingsProvider.notifier)
-        .setSoundName(result.name);
-  }
-
-  Future<void> _previewEntrySound() async {
-    final al = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final rc = await EntrySoundService.preview();
-    if (rc != 0) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(al.entrySoundPreviewFailed)),
-      );
-    }
-  }
-
-  Future<void> _clearEntrySound() async {
-    await EntrySoundService.clear();
-    await ref.read(entrySoundSettingsProvider.notifier).setSoundName(null);
   }
 
   Widget _buildBackgroundModule(BuildContext context, AppLocalizations al) {
@@ -1139,13 +1088,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             textBaseline: TextBaseline.alphabetic,
             children: [
               Text(
-                _version.isNotEmpty ? _version : 'NEk0',
+                _version.isNotEmpty ? _version : 'Univox',
                 style: GraphiteType.heroNumeral(fontSize: 44),
               ),
               if (_version.isNotEmpty) ...[
                 const SizedBox(width: 10),
                 Text(
-                  'NEk0',
+                  'Univox',
                   style: GraphiteType.meta(color: GraphiteColors.secondary),
                 ),
               ],
@@ -1213,7 +1162,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 children: [
                   GraphiteAccentHeading(
-                    leadingText: 'NEk0 ',
+                    leadingText: 'Univox ',
                     accentText: al.settingsTitle,
                     subtitle: _version.isNotEmpty
                         ? al.appVersion(_version)
@@ -1230,7 +1179,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: GraphiteSpacing.moduleGap),
                   _buildSfxModule(context, al),
                   const SizedBox(height: GraphiteSpacing.sectionGap),
-                  _buildEntrySoundModule(context, al),
+                  _buildPluginsModule(context, al),
                   const SizedBox(height: GraphiteSpacing.moduleGap),
                   _buildBackgroundModule(context, al),
                   const SizedBox(height: GraphiteSpacing.moduleGap),

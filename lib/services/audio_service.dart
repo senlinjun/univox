@@ -24,7 +24,7 @@ class AudioService {
   StreamSubscription? _micSubscription;
   Timer? _rmsTimer;
 
-  static const _micChannel = EventChannel('com.senlinjun.nek0/mic');
+  static const _micChannel = EventChannel('com.senlinjun.univox/mic');
 
   bool get isRunning => _running;
 

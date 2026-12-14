@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/models/rtmp_stream.dart';
+import 'package:univox/models/rtmp_stream.dart';
 
 void main() {
   group('RtmpStreamInfo.fromJson', () {
@@ -100,7 +100,7 @@ void main() {
   });
 
   group('RtmpErrorCodes', () {
-    test('matches Univox protocol error constants', () {
+    test('matches VoxCore protocol error constants', () {
       expect(RtmpErrorCodes.streamAlreadyActive, 4096);
       expect(RtmpErrorCodes.streamNotFound, 4097);
       expect(RtmpErrorCodes.invalidPassword, 4098);

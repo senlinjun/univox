@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'models/app_locale.dart';
 import 'models/background_settings.dart';
+import 'plugins/plugin_manager.dart';
 import 'screens/home_screen.dart';
 import 'services/sfx_pack_service.dart';
 import 'theme/graphite_query_tokens.dart';
@@ -32,7 +33,7 @@ Future<void> main() async {
     // desktop session without a notification service must not block startup.
     try {
       await localNotifier.setup(
-        appName: 'NEk0',
+        appName: 'Univox',
         shortcutPolicy: ShortcutPolicy.requireCreate,
       );
     } catch (e) {
@@ -42,11 +43,24 @@ Future<void> main() async {
   runApp(const ProviderScope(child: TeamSpeakApp()));
 }
 
-class TeamSpeakApp extends ConsumerWidget {
+class TeamSpeakApp extends ConsumerStatefulWidget {
   const TeamSpeakApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TeamSpeakApp> createState() => _TeamSpeakAppState();
+}
+
+class _TeamSpeakAppState extends ConsumerState<TeamSpeakApp> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(pluginManagerProvider.notifier).init();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final locale = ref.watch(localeProvider);
     return MaterialApp(
       title: 'TeamSpeak',

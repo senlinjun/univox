@@ -9,15 +9,15 @@ crate-type = ["cdylib"]
 [dependencies]
 # Protocol/session engine (replaces the vendored tsclientlib): unified
 # voice-platform library with a TS3 driver, pinned by rev. `default-features
-# = false` keeps out univox's `voice` feature (its audiopus codec) — Nek0
+# = false` keeps out VoxCore's `voice` feature (its audiopus codec) — Univox
 # runs its own Opus via opus-rs, and two static libopus builds cannot link
 # into one cdylib (and audiopus_sys wants cmake on Android).
-univox-core = { path = "../../univox/crates/univox-core" }
-univox-proto = { path = "../../univox/crates/univox-proto" }
-univox-client = { path = "../../univox/crates/univox-client", default-features = false }
-univox-rtmp = { path = "../../univox/crates/univox-rtmp" }
-# Vendored TS3 driver crates (from univox 3755ba03) so NEk0 supports both
-# classic TeamSpeak 3 servers and self-hosted Univox servers locally.
+voxcore-core = { git = "https://github.com/senlinjun/voxcore.git" }
+voxcore-proto = { git = "https://github.com/senlinjun/voxcore.git" }
+voxcore-client = { git = "https://github.com/senlinjun/voxcore.git", default-features = false }
+voxcore-rtmp = { git = "https://github.com/senlinjun/voxcore.git" }
+# Vendored TS3 driver crates (from univox 3755ba03 + local fixes) so Univox
+# supports both classic TeamSpeak 3 servers and self-hosted VoxCore servers.
 univox-core-ts3 = { path = "vendor/ts3/univox-core" }
 univox-ts3 = { path = "vendor/ts3/univox-ts3", default-features = false }
 univox-ts3-proto = { path = "vendor/ts3/univox-ts3-proto" }
@@ -45,6 +45,11 @@ arc-swap = "1"
 # mic uplink. 48 kHz / 480-sample frames, i16-range f32 input, returns the
 # frame voice probability (see native/src/vad.rs).
 nnnoiseless = "0.5"
+# Embedded QuickJS-NG (ES2023+) scripting engine for cross-platform plugins.
+# Linux and Windows MSVC use rquickjs-sys's pregenerated bindings (no
+# bindgen/libclang/cmake). `parallel` makes Runtime/Context Send + Sync and
+# updates QuickJS stack top automatically on Context::with.
+rquickjs = { version = "0.15", features = ["parallel"] }
 
 # Android-only: cpal/oboe resolve the JVM through ndk-context and query
 # AudioTrack buffer sizes via JNI when building streams. The context is
@@ -52,6 +57,9 @@ nnnoiseless = "0.5"
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
+# rquickjs-sys does not ship pregenerated bindings for Android targets; enable
+# bindgen on Android only (pre_build.py configures NDK sysroot and libclang).
+rquickjs = { version = "0.15", features = ["parallel", "bindgen"] }
 
 # Linux-only: stable ALSA device enumeration for the picker UI. cpal's
 # probe-open enumeration drops any PCM the sound server currently holds, so

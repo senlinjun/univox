@@ -13,6 +13,7 @@ class ConnectionBar extends StatelessWidget {
   final VoidCallback onDisconnect;
   final VoidCallback? onShowGuide;
   final VoidCallback? onServerMenu;
+  final VoidCallback? onPlugins;
 
   const ConnectionBar({
     super.key,
@@ -21,6 +22,7 @@ class ConnectionBar extends StatelessWidget {
     required this.onDisconnect,
     this.onShowGuide,
     this.onServerMenu,
+    this.onPlugins,
   });
 
   @override
@@ -59,6 +61,25 @@ class ConnectionBar extends StatelessWidget {
               color: connected ? GraphiteColors.ink : GraphiteColors.outline,
             ),
           ),
+          if (onPlugins != null) ...[
+            const SizedBox(width: 8),
+            Tooltip(
+              message: al.pluginsTitle,
+              child: InkWell(
+                onTap: onPlugins,
+                borderRadius: BorderRadius.circular(GraphiteRadii.chip),
+                child: const SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: Icon(
+                    Icons.extension_outlined,
+                    size: 18,
+                    color: GraphiteColors.secondary,
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (onShowGuide != null) ...[
             const SizedBox(width: 8),
             Tooltip(

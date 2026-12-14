@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:NEk0/models/notification_settings.dart';
+import 'package:univox/models/notification_settings.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

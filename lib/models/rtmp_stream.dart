@@ -1,4 +1,4 @@
-/// Error codes returned by Univox's RTMP control plane.
+/// Error codes returned by VoxCore's RTMP control plane.
 abstract final class RtmpErrorCodes {
   static const int streamAlreadyActive = 4096;
   static const int streamNotFound = 4097;

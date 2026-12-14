@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/utils/ts_bbcode.dart';
+import 'package:univox/utils/ts_bbcode.dart';
 
 void main() {
   group('parseTsText', () {

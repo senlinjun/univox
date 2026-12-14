@@ -124,7 +124,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get keepAliveBody =>
-      'To stay online in the background like a music player, allow NEk0 to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow NEk0 to auto-start\n• Background power management: allow background running';
+      'To stay online in the background like a music player, allow Univox to run in the background in system settings:\n• Battery → ignore battery optimizations (we will open it)\n• Auto-start: allow Univox to auto-start\n• Background power management: allow background running';
 
   @override
   String get talking => 'Talking';
@@ -577,11 +577,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String updateAvailableBody(String version) {
-    return 'NEk0 $version is available.\n\nDownload and install it now?';
+    return 'Univox $version is available.\n\nDownload and install it now?';
   }
 
   @override
-  String get updatingNek0 => 'Updating NEk0';
+  String get updatingUnivox => 'Updating Univox';
 
   @override
   String downloading(String percent) {
@@ -1106,15 +1106,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get closeActionExit => 'Quit the app';
 
   @override
-  String get closeDialogTitle => 'Close NEk0';
+  String get closeDialogTitle => 'Close Univox';
 
   @override
   String get closeDialogBody =>
-      'Do you want to quit NEk0, or keep it running in the system tray?';
+      'Do you want to quit Univox, or keep it running in the system tray?';
 
   @override
   String get closeDialogConnectedBody =>
-      'You are still connected — quitting will leave the server. You can also keep NEk0 running in the tray.';
+      'You are still connected — quitting will leave the server. You can also keep Univox running in the tray.';
 
   @override
   String get closeDialogQuit => 'Quit';
@@ -1126,13 +1126,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get closeDialogDontAskAgain => 'Don\'t ask again';
 
   @override
-  String get trayMenuShow => 'Show NEk0';
+  String get trayMenuShow => 'Show Univox';
 
   @override
   String get trayMenuDisconnect => 'Disconnect';
 
   @override
-  String get trayMenuQuit => 'Quit NEk0';
+  String get trayMenuQuit => 'Quit Univox';
 
   @override
   String get recordingTitle => 'Recording';
@@ -1202,7 +1202,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get recordingSaveDir => 'Save location';
 
   @override
-  String get recordingSaveDirDefault => 'Default (Downloads/NEk0/Recordings)';
+  String get recordingSaveDirDefault => 'Default (Downloads/Univox/Recordings)';
 
   @override
   String get recordingSaveDirPick => 'Choose…';
@@ -1383,5 +1383,150 @@ class AppLocalizationsEn extends AppLocalizations {
   String get protocolTs3 => 'TeamSpeak 3';
 
   @override
-  String get protocolUnivox => 'Univox';
+  String get protocolVoxCore => 'VoxCore';
+
+  @override
+  String get pluginsTitle => 'Plugins';
+
+  @override
+  String get pluginsManage => 'Manage plugins';
+
+  @override
+  String pluginsCountSummary(int enabled, int total) {
+    return '$enabled enabled · $total installed';
+  }
+
+  @override
+  String get pluginsImport => 'Import plugin (.zip)';
+
+  @override
+  String get pluginsRestoreBundled => 'Restore bundled plugins';
+
+  @override
+  String get pluginsRestored => 'Bundled plugins restored';
+
+  @override
+  String get pluginsEmpty => 'No plugins installed';
+
+  @override
+  String get pluginsEmptyHint =>
+      'Import a .zip plugin package to extend Univox.';
+
+  @override
+  String get pluginBundledBadge => 'Bundled';
+
+  @override
+  String get pluginActiveStatus => 'Running';
+
+  @override
+  String get pluginDisabledStatus => 'Disabled';
+
+  @override
+  String get pluginFaultStatus => 'Error';
+
+  @override
+  String get pluginProtocolAll => 'All protocols';
+
+  @override
+  String pluginProtocolRestricted(String protocols) {
+    return 'Protocols: $protocols';
+  }
+
+  @override
+  String get pluginPermissionsTitle => 'Permissions';
+
+  @override
+  String get pluginElevatedBadge => 'Elevated';
+
+  @override
+  String get pluginSettingsTitle => 'Settings';
+
+  @override
+  String get pluginLogsTitle => 'Logs';
+
+  @override
+  String get pluginLogsEmpty => 'No log entries yet';
+
+  @override
+  String get pluginLogsRefresh => 'Refresh';
+
+  @override
+  String get pluginLogsClear => 'Clear';
+
+  @override
+  String get pluginUninstall => 'Uninstall plugin';
+
+  @override
+  String pluginUninstallConfirm(String name) {
+    return 'Uninstall \"$name\" and delete its private data?';
+  }
+
+  @override
+  String get pluginImportTitle => 'Install plugin?';
+
+  @override
+  String get pluginImportConfirm => 'Install';
+
+  @override
+  String pluginImportSuccess(String name) {
+    return 'Installed \"$name\"';
+  }
+
+  @override
+  String pluginImportInvalid(String error) {
+    return 'Invalid plugin package: $error';
+  }
+
+  @override
+  String get pluginFileNotSelected => 'No file selected';
+
+  @override
+  String get pluginFilePick => 'Choose file';
+
+  @override
+  String get pluginFilePreview => 'Preview';
+
+  @override
+  String get pluginFileClear => 'Clear';
+
+  @override
+  String get pluginFileInvalid =>
+      'Unsupported audio file (use 16-bit or float32 WAV)';
+
+  @override
+  String get pluginActionsTitle => 'Plugin actions';
+
+  @override
+  String get pluginSlashCommandsHint => 'Commands';
+
+  @override
+  String get pluginPermEventsRead =>
+      'Read server, channel, member, and chat events';
+
+  @override
+  String get pluginPermChatSend => 'Send channel, server, and private messages';
+
+  @override
+  String get pluginPermCommands => 'Register chat /commands';
+
+  @override
+  String get pluginPermModeration => 'Poke, move, or kick members';
+
+  @override
+  String get pluginPermNotifications => 'Show system notifications and toasts';
+
+  @override
+  String get pluginPermAudioSfx => 'Play local WAV sound effects';
+
+  @override
+  String get pluginPermAudioInject =>
+      'Broadcast WAV audio clips into voice channels';
+
+  @override
+  String get pluginPermAudioDsp =>
+      'Process live microphone and playback audio streams';
+
+  @override
+  String get pluginPermStorage =>
+      'Store private files inside the plugin directory';
 }

@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/l10n/generated/app_localizations.dart';
-import 'package:NEk0/models/channel.dart';
-import 'package:NEk0/models/client.dart';
-import 'package:NEk0/widgets/channel_tree.dart';
+import 'package:univox/l10n/generated/app_localizations.dart';
+import 'package:univox/models/channel.dart';
+import 'package:univox/models/client.dart';
+import 'package:univox/widgets/channel_tree.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

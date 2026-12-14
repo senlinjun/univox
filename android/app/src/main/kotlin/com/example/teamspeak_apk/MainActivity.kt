@@ -1,4 +1,4 @@
-package com.senlinjun.nek0
+package com.senlinjun.univox
 
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -67,11 +67,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
 
         // Mic capture via EventChannel
-        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.senlinjun.nek0/mic")
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.senlinjun.univox/mic")
             .setStreamHandler(MicStreamHandler(this))
 
         // Foreground service control via MethodChannel
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.senlinjun.nek0/service")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.senlinjun.univox/service")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "start" -> {
@@ -120,7 +120,7 @@ class MainActivity : FlutterActivity() {
                     "notify" -> {
                         // Generic event notification (channel enter/leave,
                         // moves) — a quieter channel than pokes.
-                        val title = call.argument<String>("title") ?: "NEk0"
+                        val title = call.argument<String>("title") ?: "Univox"
                         val body = call.argument<String>("body") ?: ""
                         showNotification(title, body, pokeChannel = false)
                         result.success(true)

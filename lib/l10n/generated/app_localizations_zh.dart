@@ -117,7 +117,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get keepAliveBody =>
-      '为了像音乐播放器一样在后台保持在线，请在系统设置中允许 NEk0 后台运行：\n• 电池 → 忽略电池优化（我们会打开它）\n• 自启动：允许 NEk0 自启动\n• 后台耗电管理：允许后台运行';
+      '为了像音乐播放器一样在后台保持在线，请在系统设置中允许 Univox 后台运行：\n• 电池 → 忽略电池优化（我们会打开它）\n• 自启动：允许 Univox 自启动\n• 后台耗电管理：允许后台运行';
 
   @override
   String get talking => '正在说话';
@@ -556,11 +556,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String updateAvailableBody(String version) {
-    return 'NEk0 $version 已发布。\n\n立即下载并安装？';
+    return 'Univox $version 已发布。\n\n立即下载并安装？';
   }
 
   @override
-  String get updatingNek0 => '正在更新 NEk0';
+  String get updatingUnivox => '正在更新 Univox';
 
   @override
   String downloading(String percent) {
@@ -1081,14 +1081,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get closeActionExit => '直接退出';
 
   @override
-  String get closeDialogTitle => '关闭 NEk0';
+  String get closeDialogTitle => '关闭 Univox';
 
   @override
-  String get closeDialogBody => '要退出 NEk0，还是让它继续在系统托盘中运行？';
+  String get closeDialogBody => '要退出 Univox，还是让它继续在系统托盘中运行？';
 
   @override
   String get closeDialogConnectedBody =>
-      '当前仍连接在服务器上，退出会离开服务器。也可以让 NEk0 继续在托盘中运行。';
+      '当前仍连接在服务器上，退出会离开服务器。也可以让 Univox 继续在托盘中运行。';
 
   @override
   String get closeDialogQuit => '退出';
@@ -1106,7 +1106,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get trayMenuDisconnect => '断开连接';
 
   @override
-  String get trayMenuQuit => '退出 NEk0';
+  String get trayMenuQuit => '退出 Univox';
 
   @override
   String get recordingTitle => '录音';
@@ -1176,7 +1176,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recordingSaveDir => '保存位置';
 
   @override
-  String get recordingSaveDirDefault => '默认（下载/NEk0/Recordings）';
+  String get recordingSaveDirDefault => '默认（下载/Univox/Recordings）';
 
   @override
   String get recordingSaveDirPick => '选择…';
@@ -1352,5 +1352,144 @@ class AppLocalizationsZh extends AppLocalizations {
   String get protocolTs3 => 'TeamSpeak 3';
 
   @override
-  String get protocolUnivox => 'Univox';
+  String get protocolVoxCore => 'VoxCore';
+
+  @override
+  String get pluginsTitle => '插件';
+
+  @override
+  String get pluginsManage => '管理插件';
+
+  @override
+  String pluginsCountSummary(int enabled, int total) {
+    return '已启用 $enabled 个 · 共 $total 个';
+  }
+
+  @override
+  String get pluginsImport => '导入插件 (.zip)';
+
+  @override
+  String get pluginsRestoreBundled => '恢复预装插件';
+
+  @override
+  String get pluginsRestored => '已恢复默认预装插件';
+
+  @override
+  String get pluginsEmpty => '暂无已安装插件';
+
+  @override
+  String get pluginsEmptyHint => '导入 .zip 插件包以扩展 Univox 功能。';
+
+  @override
+  String get pluginBundledBadge => '预装';
+
+  @override
+  String get pluginActiveStatus => '运行中';
+
+  @override
+  String get pluginDisabledStatus => '已停用';
+
+  @override
+  String get pluginFaultStatus => '异常';
+
+  @override
+  String get pluginProtocolAll => '全协议通用';
+
+  @override
+  String pluginProtocolRestricted(String protocols) {
+    return '限定协议：$protocols';
+  }
+
+  @override
+  String get pluginPermissionsTitle => '所需权限';
+
+  @override
+  String get pluginElevatedBadge => '高权限';
+
+  @override
+  String get pluginSettingsTitle => '插件设置';
+
+  @override
+  String get pluginLogsTitle => '运行日志';
+
+  @override
+  String get pluginLogsEmpty => '暂无日志';
+
+  @override
+  String get pluginLogsRefresh => '刷新';
+
+  @override
+  String get pluginLogsClear => '清空';
+
+  @override
+  String get pluginUninstall => '卸载插件';
+
+  @override
+  String pluginUninstallConfirm(String name) {
+    return '确认卸载“$name”并清除其私有数据？';
+  }
+
+  @override
+  String get pluginImportTitle => '确认安装插件？';
+
+  @override
+  String get pluginImportConfirm => '确认安装';
+
+  @override
+  String pluginImportSuccess(String name) {
+    return '已安装“$name”';
+  }
+
+  @override
+  String pluginImportInvalid(String error) {
+    return '无效的插件包：$error';
+  }
+
+  @override
+  String get pluginFileNotSelected => '未选择文件';
+
+  @override
+  String get pluginFilePick => '选择文件';
+
+  @override
+  String get pluginFilePreview => '试听';
+
+  @override
+  String get pluginFileClear => '清除';
+
+  @override
+  String get pluginFileInvalid => '不支持的音频格式（仅支持 16-bit 或 float32 WAV）';
+
+  @override
+  String get pluginActionsTitle => '插件功能';
+
+  @override
+  String get pluginSlashCommandsHint => '可用指令';
+
+  @override
+  String get pluginPermEventsRead => '读取服务器、频道、成员与聊天事件';
+
+  @override
+  String get pluginPermChatSend => '发送频道、服务器与私聊消息';
+
+  @override
+  String get pluginPermCommands => '注册聊天 /斜杠指令';
+
+  @override
+  String get pluginPermModeration => '戳一戳、移动或踢出成员';
+
+  @override
+  String get pluginPermNotifications => '发送系统通知与提示';
+
+  @override
+  String get pluginPermAudioSfx => '在本地播放 WAV 音效';
+
+  @override
+  String get pluginPermAudioInject => '向当前语音频道播送 WAV 音频';
+
+  @override
+  String get pluginPermAudioDsp => '实时处理麦克风与播放音频流（变声/滤波）';
+
+  @override
+  String get pluginPermStorage => '在插件私有目录读写文件';
 }

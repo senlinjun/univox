@@ -45,7 +45,7 @@ class AvatarUploadService {
       throw const AvatarUploadException(AvatarUploadFailure.invalidImage);
     }
     final dir = await getTemporaryDirectory();
-    final path = '${dir.path}/nek0_avatar_upload.img';
+    final path = '${dir.path}/univox_avatar_upload.img';
     final file = File(path);
     await file.writeAsBytes(encoded, flush: true);
     final taskId = TsNative.uploadAvatar(uid, path);

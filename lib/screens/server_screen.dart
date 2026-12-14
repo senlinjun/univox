@@ -17,6 +17,9 @@ import '../models/recording_settings.dart';
 import '../models/rtmp_stream.dart';
 import '../models/server_info.dart';
 import '../models/ts_state.dart';
+import '../plugins/plugin_manager.dart';
+import '../plugins/ui/plugin_icon_resolver.dart';
+import '../plugins/ui/plugin_manager_screen.dart';
 import '../screens/file_manager_screen.dart';
 import '../screens/rtmp_player_screen.dart';
 import '../services/avatar_cache.dart';
@@ -262,7 +265,20 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       if (next == null || !mounted) return;
       _showPokeReceivedDialog(next);
     });
+    ref.listen(tsConnectionProvider.select((s) => s.pluginToastMessage), (
+      prev,
+      next,
+    ) {
+      if (next == null || next.isEmpty || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(next)));
+      ref.read(tsConnectionProvider.notifier).clearPluginToast();
+    });
     final connNotifier = ref.read(tsConnectionProvider.notifier);
+    final pluginState = ref.watch(pluginManagerProvider);
+    final activeProto = conn.activeProtocol.wireValue;
+    final toolbarActions = conn.connected
+        ? pluginState.toolbarActionsFor(activeProto)
+        : const <ResolvedPluginAction>[];
 
     final currentChannelName =
         conn.channels
@@ -284,10 +300,13 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
             },
             onShowGuide: _showGuide,
             onServerMenu: _onServerMenu,
+            onPlugins: conn.connected
+                ? () => _onToolbarPlugins(toolbarActions, activeProto)
+                : null,
           ),
           if (conn.connected && currentChannelName.isNotEmpty)
             _buildEditorialHeader(conn, currentChannelName),
-          if (conn.connected && conn.isUnivox) _buildRtmpBanner(conn),
+          if (conn.connected && conn.isVoxCore) _buildRtmpBanner(conn),
           Expanded(
             child: conn.connecting
                 ? const Center(
@@ -411,10 +430,15 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     final canMove = channel.permissionHints == 0 || channel.canModify;
     final siblings = _channelSiblings(channel);
     final idx = siblings.indexWhere((c) => c.id == channel.id);
-    final isUnivox = ref.read(tsConnectionProvider).isUnivox;
-    final activeStream = isUnivox
+    final conn = ref.read(tsConnectionProvider);
+    final activeProto = conn.activeProtocol.wireValue;
+    final isVoxCore = conn.isVoxCore;
+    final activeStream = isVoxCore
         ? RtmpService.instance.streamForChannel(channel.id)
         : null;
+    final pluginActions = ref
+        .read(pluginManagerProvider)
+        .channelMenuActionsFor(activeProto);
     final result = await showChannelMenu(
       context,
       channel,
@@ -423,9 +447,25 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       canMoveDown: canMove && idx >= 0 && idx < siblings.length - 1,
       activeStream: activeStream,
       canStopStream: _canStopStream(activeStream),
-      showRtmpActions: isUnivox,
+      showRtmpActions: isVoxCore,
+      pluginActions: pluginActions,
     );
     if (!mounted || result == null) return;
+    if (result.startsWith('plugin:')) {
+      final parts = result.split(':');
+      if (parts.length >= 3) {
+        final pluginId = parts[1];
+        final actionId = parts.sublist(2).join(':');
+        ref
+            .read(pluginManagerProvider.notifier)
+            .invokeUiAction(pluginId, actionId, {
+              'channel_id': channel.id,
+              'channel_name': channel.name,
+              'protocol': activeProto,
+            });
+      }
+      return;
+    }
     switch (result) {
       case channelMenuJoin:
         await _onChannelTap(channel);
@@ -474,7 +514,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
   }
 
   /// Moves a channel one slot among its siblings (linked-list predecessor swap
-  /// for TS3, numeric `(order, id)` reindexing for Univox).
+  /// for TS3, numeric `(order, id)` reindexing for VoxCore).
   Future<void> _moveChannel(TsChannel channel, {required bool up}) async {
     final conn = ref.read(tsConnectionProvider);
     final siblings = _channelSiblings(channel);
@@ -1156,10 +1196,10 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
                     ownClientId: conn.ownClientId,
                     onClientDrop: _onClientDrop,
                     useLinkedListOrder: conn.isTs3,
-                    rtmpStreams: conn.isUnivox
+                    rtmpStreams: conn.isVoxCore
                         ? RtmpService.instance.streamsByChannel
                         : const {},
-                    onChannelStreamTap: conn.isUnivox
+                    onChannelStreamTap: conn.isVoxCore
                         ? _watchChannelStream
                         : null,
                     // Tapping yourself opens the same voice settings as
@@ -1266,6 +1306,11 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
         .firstOrNull;
     final ownPrivilegeTier = _ownPrivilegeTier;
 
+    final activeProto = conn.activeProtocol.wireValue;
+    final clientPluginActions = ref
+        .read(pluginManagerProvider)
+        .clientMenuActionsFor(activeProto);
+
     final sheet = _ClientVolumeSheet(
       client: client,
       notifier: connNotifier,
@@ -1282,6 +1327,17 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       channels: conn.channels,
       isTs3: conn.isTs3,
       onOpenChat: () => _openPrivateChat(client.id),
+      pluginActions: clientPluginActions,
+      onPluginAction: (item) {
+        ref
+            .read(pluginManagerProvider.notifier)
+            .invokeUiAction(item.pluginId, item.action.id, {
+              'client_id': client.id,
+              'nickname': client.nickname,
+              'channel_id': client.channelId,
+              'protocol': activeProto,
+            });
+      },
     );
 
     // Wide (desktop) windows get a centered dialog instead of a bottom
@@ -1365,6 +1421,105 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
 
   /// Prefix for the chat bar preview when the newest message is not a
   /// channel message (null = plain channel chat, shown without a prefix).
+  void _onToolbarPlugins(
+    List<ResolvedPluginAction> actions,
+    String activeProto,
+  ) {
+    final al = AppLocalizations.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: GraphiteColors.module,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(GraphiteRadii.module),
+        ),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Material(
+          type: MaterialType.transparency,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const GraphiteSheetHandle(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.extension_outlined,
+                        size: 18,
+                        color: GraphiteColors.ink,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          al.pluginActionsTitle,
+                          style: GraphiteType.moduleHead(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const GraphiteHairline(),
+                for (final a in actions)
+                  ListTile(
+                    leading: Icon(
+                      resolvePluginIcon(a.action.icon),
+                      size: 20,
+                      color: GraphiteColors.ink,
+                    ),
+                    title: Text(
+                      a.action.label,
+                      style: GraphiteType.rowLabel(color: GraphiteColors.ink),
+                    ),
+                    subtitle: Text(
+                      a.pluginName,
+                      style: GraphiteType.meta(fontSize: 12),
+                    ),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      ref.read(pluginManagerProvider.notifier).invokeUiAction(
+                        a.pluginId,
+                        a.action.id,
+                        {'protocol': activeProto},
+                      );
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(
+                    Icons.settings_outlined,
+                    size: 20,
+                    color: GraphiteColors.secondary,
+                  ),
+                  title: Text(
+                    al.pluginsManage,
+                    style: GraphiteType.rowLabel(
+                      color: GraphiteColors.secondary,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const PluginManagerScreen(),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   String? _conversationPrefix(TsConnectionState conn, String conversation) {
     if (conversation == 'server') {
       return AppLocalizations.of(context).chatServer;
@@ -1896,7 +2051,7 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
   String _recordingBaseName() {
     final n = DateTime.now();
     String p2(int v) => v.toString().padLeft(2, '0');
-    return 'NEk0_${n.year}${p2(n.month)}${p2(n.day)}_${p2(n.hour)}${p2(n.minute)}${p2(n.second)}';
+    return 'Univox_${n.year}${p2(n.month)}${p2(n.day)}_${p2(n.hour)}${p2(n.minute)}${p2(n.second)}';
   }
 
   /// mm:ss (or h:mm:ss) for the recording status lines.
@@ -2104,6 +2259,8 @@ class _ClientVolumeSheet extends StatefulWidget {
   /// Opens the chat panel on this client's private conversation (the screen
   /// closes this sheet first).
   final VoidCallback onOpenChat;
+  final List<ResolvedPluginAction> pluginActions;
+  final void Function(ResolvedPluginAction action)? onPluginAction;
 
   const _ClientVolumeSheet({
     required this.client,
@@ -2115,6 +2272,8 @@ class _ClientVolumeSheet extends StatefulWidget {
     required this.channels,
     this.isTs3 = false,
     required this.onOpenChat,
+    this.pluginActions = const [],
+    this.onPluginAction,
   });
 
   @override
@@ -2325,6 +2484,21 @@ class _ClientVolumeSheetState extends State<_ClientVolumeSheet> {
                       _requireDbid(() => _showGrantPermDialog(context)),
                 ),
               ],
+            ],
+            if (widget.pluginActions.isNotEmpty &&
+                widget.onPluginAction != null) ...[
+              const GraphiteHairline(),
+              const SizedBox(height: 12),
+              for (final item in widget.pluginActions)
+                _actionButton(
+                  context,
+                  icon: resolvePluginIcon(item.action.icon),
+                  label: item.action.label,
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    widget.onPluginAction!(item);
+                  },
+                ),
             ],
           ],
         ),

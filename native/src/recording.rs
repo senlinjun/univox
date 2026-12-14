@@ -1127,7 +1127,7 @@ mod tests {
 
     #[test]
     fn wav_writer_output_parses_back() {
-        let dir = std::env::temp_dir().join(format!("nek0_wav_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("univox_wav_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("roundtrip.wav");
 
@@ -1161,7 +1161,7 @@ mod tests {
 
     #[test]
     fn wav_writer_stereo_downmixes_on_parse() {
-        let dir = std::env::temp_dir().join(format!("nek0_wav_stereo_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("univox_wav_stereo_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("stereo.wav");
 

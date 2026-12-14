@@ -220,7 +220,7 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
       final stamp = DateTime.now().millisecondsSinceEpoch;
       if (entry.isFile) {
         final remote = _join(_currentPath, entry.name);
-        final target = '$tmpDir/nek0_$stamp/${entry.name}';
+        final target = '$tmpDir/univox_$stamp/${entry.name}';
         await FtTransferService.instance.downloadFile(
           widget.channelId,
           remote,
@@ -230,12 +230,12 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
         final dest = await ForegroundService.saveToDownloads(
           srcPath: target,
           displayName: entry.name,
-          relativeDir: 'NEk0',
+          relativeDir: 'Univox',
         );
         ok = dest != null && dest.isNotEmpty;
         message = ok ? dest : '';
       } else {
-        final stageDir = '$tmpDir/nek0_$stamp';
+        final stageDir = '$tmpDir/univox_$stamp';
         final count = await FtTransferService.instance.downloadFolder(
           widget.channelId,
           _join(_currentPath, entry.name),
@@ -270,7 +270,7 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
   }
 
   /// Copies everything staged under [stageDir] into the system Downloads
-  /// collection under "Download/NEk0/<folder>/...". Returns the number of
+  /// collection under "Download/Univox/<folder>/...". Returns the number of
   /// successfully exported files.
   Future<int> _exportStageToDownloads(
     String stageDir,
@@ -298,8 +298,8 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
       final segments = rel.split('/');
       segments.removeLast();
       final relDir = segments.isEmpty
-          ? 'NEk0/$folderName'
-          : 'NEk0/$folderName/${segments.join('/')}';
+          ? 'Univox/$folderName'
+          : 'Univox/$folderName/${segments.join('/')}';
       final dest = await ForegroundService.saveToDownloads(
         srcPath: f.path,
         displayName: f.uri.pathSegments.last,
@@ -974,7 +974,7 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
     try {
       final tmpDir = (await getTemporaryDirectory()).path;
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final target = '$tmpDir/nek0_s$stamp/${hit.entry.name}';
+      final target = '$tmpDir/univox_s$stamp/${hit.entry.name}';
       await FtTransferService.instance.downloadFile(
         widget.channelId,
         '/${hit.relativePath}',
@@ -984,7 +984,7 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
       final dest = await ForegroundService.saveToDownloads(
         srcPath: target,
         displayName: hit.entry.name,
-        relativeDir: 'NEk0',
+        relativeDir: 'Univox',
       );
       if (!mounted) return;
       _toast(

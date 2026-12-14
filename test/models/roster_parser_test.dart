@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:NEk0/models/channel.dart';
-import 'package:NEk0/models/client.dart';
-import 'package:NEk0/models/roster_parser.dart';
+import 'package:univox/models/channel.dart';
+import 'package:univox/models/client.dart';
+import 'package:univox/models/roster_parser.dart';
 
 void main() {
   group('parseChannelRoster', () {
