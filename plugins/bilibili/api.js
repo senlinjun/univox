@@ -61,11 +61,11 @@ function formatCookieHeader(cookies) {
     .join("; ");
 }
 
-function buildHeaders(referer) {
+function buildHeaders(referer, origin) {
   const headers = {
     "User-Agent": USER_AGENT,
     Referer: referer || DEFAULT_REFERER,
-    Origin: "https://www.bilibili.com",
+    Origin: origin || "https://www.bilibili.com",
     Accept: "application/json, text/plain, */*",
   };
   const cookieStr = formatCookieHeader(getCookiesMap());
@@ -145,7 +145,7 @@ async function httpJson(url, opts = {}) {
     url,
     method: opts.method || "GET",
     headers: {
-      ...buildHeaders(opts.referer),
+      ...buildHeaders(opts.referer, opts.origin),
       ...(opts.headers || {}),
     },
     body: opts.body,
@@ -164,24 +164,58 @@ async function httpJson(url, opts = {}) {
   return { resp, json };
 }
 
-async function ensureBuvid() {
+async function ensureBuvid(forceRefresh = false) {
   const cookies = getCookiesMap();
-  if (cookies.buvid3 && cookies.buvid4) {
+  if (!forceRefresh && cookies.buvid3 && cookies.buvid4 && cookies.b_nut) {
     return cookies;
   }
-  try {
-    const { json } = await httpJson(
-      "https://api.bilibili.com/x/frontend/finger/spi",
-    );
-    if (json && json.code === 0 && json.data) {
-      const next = getCookiesMap();
-      if (json.data.b_3) next.buvid3 = json.data.b_3;
-      if (json.data.b_4) next.buvid4 = json.data.b_4;
-      saveCookiesMap(next);
-      return next;
+  // Visit www.bilibili.com so Bilibili sets paired buvid3 + b_nut cookies
+  // required by search/type risk control; HEAD is lightweight and falls back
+  // to GET if b_nut was not emitted.
+  if (forceRefresh || !cookies.buvid3 || !cookies.b_nut) {
+    try {
+      const headResp = await univox.http.request({
+        url: "https://www.bilibili.com/",
+        method: "HEAD",
+        headers: { "User-Agent": USER_AGENT },
+        timeout_ms: 10000,
+      });
+      applySetCookies(headResp.set_cookies);
+      const afterHead = getCookiesMap();
+      if (!afterHead.b_nut) {
+        const getResp = await univox.http.request({
+          url: "https://www.bilibili.com/",
+          method: "GET",
+          headers: {
+            "User-Agent": USER_AGENT,
+            Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+          },
+          timeout_ms: 10000,
+        });
+        applySetCookies(getResp.set_cookies);
+      }
+    } catch (err) {
+      univox.log("warn", `homepage buvid/b_nut init skipped: ${String(err)}`);
     }
-  } catch (err) {
-    univox.log("warn", `finger/spi skipped: ${String(err)}`);
+  }
+
+  const afterHome = getCookiesMap();
+  if (forceRefresh || !afterHome.buvid4 || !afterHome.buvid3) {
+    try {
+      const { json } = await httpJson(
+        "https://api.bilibili.com/x/frontend/finger/spi",
+      );
+      if (json && json.code === 0 && json.data) {
+        const next = getCookiesMap();
+        // Preserve homepage buvid3 paired with b_nut when present.
+        if (!next.buvid3 && json.data.b_3) next.buvid3 = json.data.b_3;
+        if (json.data.b_4) next.buvid4 = json.data.b_4;
+        saveCookiesMap(next);
+        return next;
+      }
+    } catch (err) {
+      univox.log("warn", `finger/spi skipped: ${String(err)}`);
+    }
   }
   return getCookiesMap();
 }
@@ -235,13 +269,13 @@ async function ensureWbiKeys(forceRefresh = false) {
   return fresh;
 }
 
-async function wbiGet(path, params, referer) {
+async function wbiGet(path, params, referer, origin) {
   await ensureBuvid();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const keys = await ensureWbiKeys(attempt > 0);
     const qs = wbi.signWbiParams(params, keys.img_key, keys.sub_key);
     const url = `https://api.bilibili.com${path}?${qs}`;
-    const { json } = await httpJson(url, { referer });
+    const { json } = await httpJson(url, { referer, origin });
     if (json && json.code === -352 && attempt === 0) {
       continue;
     }
@@ -377,6 +411,7 @@ async function logout() {
   const preserved = {};
   if (cookies.buvid3) preserved.buvid3 = cookies.buvid3;
   if (cookies.buvid4) preserved.buvid4 = cookies.buvid4;
+  if (cookies.b_nut) preserved.b_nut = cookies.b_nut;
   saveCookiesMap(preserved);
   saveStoredUser(null);
   univox.storage.remove("refresh_token");
@@ -483,13 +518,33 @@ async function getVideoDetail({ bvid, aid }) {
 }
 
 async function searchVideos(keyword, page = 1) {
-  const d = await wbiGet("/x/web-interface/wbi/search/type", {
-    search_type: "video",
-    keyword,
-    page,
-    page_size: 20,
-  });
-  const list = Array.isArray(d.result) ? d.result : [];
+  const referer = `https://search.bilibili.com/all?keyword=${wbi.encodeRfc3986(keyword)}`;
+  const origin = "https://search.bilibili.com";
+  let d = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    d = await wbiGet(
+      "/x/web-interface/wbi/search/type",
+      {
+        search_type: "video",
+        keyword,
+        page,
+        page_size: 20,
+      },
+      referer,
+      origin,
+    );
+    if (d && d.v_voucher && !Array.isArray(d.result)) {
+      if (attempt === 0) {
+        await ensureBuvid(true);
+        continue;
+      }
+      throw new Error(
+        "触发 B 站搜索风控 (v_voucher)，请稍后重试、登录账号或直接粘贴 BV 号",
+      );
+    }
+    break;
+  }
+  const list = Array.isArray(d && d.result) ? d.result : [];
   return {
     items: list
       .filter((r) => r && r.bvid)
@@ -501,7 +556,7 @@ async function searchVideos(keyword, page = 1) {
         author: String(r.author || ""),
         duration_secs: parseDurationToSeconds(r.duration),
       })),
-    has_more: page < (Number(d.numPages) || 1),
+    has_more: page < (Number(d && d.numPages) || 1),
   };
 }
 

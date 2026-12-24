@@ -100,7 +100,9 @@ class _PluginPanelScreenState extends ConsumerState<PluginPanelScreen> {
     if (existing != null) {
       if (_lastInitialValues[id] != nextVal) {
         _lastInitialValues[id] = nextVal;
-        existing.text = nextVal;
+        if (existing.text != nextVal) {
+          existing.text = nextVal;
+        }
       }
       return existing;
     }
