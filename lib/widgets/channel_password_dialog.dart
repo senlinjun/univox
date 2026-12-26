@@ -50,6 +50,8 @@ class _ChannelPasswordDialogState extends State<_ChannelPasswordDialog> {
     final al = AppLocalizations.of(context);
     return AlertDialog(
       title: Text(al.channelPasswordTitle),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -245,6 +245,8 @@ Future<void> showUpdateDialog(BuildContext context, OtaUpdateInfo info) async {
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(AppLocalizations.of(ctx).updateAvailable),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: Text(
         AppLocalizations.of(ctx).updateAvailableBody(info.version),
         style: GraphiteType.body(color: GraphiteColors.secondary),

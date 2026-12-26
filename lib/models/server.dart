@@ -63,7 +63,7 @@ class Server {
     required this.id,
     required this.name,
     required this.address,
-    required this.nickname,
+    this.nickname = '',
     this.channel,
     this.password,
     this.token,
@@ -73,6 +73,16 @@ class Server {
     this.fileTransferPort,
     this.protocol = ServerProtocol.ts3,
   });
+
+  /// Effective nickname for connecting: this server's explicit override when
+  /// non-empty, otherwise [defaultNickname], falling back to `'TeamSpeakUser'`.
+  String effectiveNickname(String defaultNickname) {
+    final own = nickname.trim();
+    if (own.isNotEmpty) return own;
+    final def = defaultNickname.trim();
+    if (def.isNotEmpty) return def;
+    return 'TeamSpeakUser';
+  }
 
   /// `clearToken` exists because `token: null` would keep the old value
   /// (the usual copyWith trap); it explicitly drops the one-time key.
@@ -145,7 +155,7 @@ class Server {
     id: json['id'] as String,
     name: json['name'] as String,
     address: json['address'] as String,
-    nickname: json['nickname'] as String,
+    nickname: (json['nickname'] as String?) ?? '',
     channel: json['channel'] as String?,
     password: json['password'] as String?,
     // Tolerate records saved before the token field existed.

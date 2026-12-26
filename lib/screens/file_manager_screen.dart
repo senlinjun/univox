@@ -316,6 +316,8 @@ class _FileManagerScreenState extends State<FileManagerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(al.fmDelete),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+        actionsOverflowButtonSpacing: 10,
         content: Text(
           entry.isFile
               ? al.fmConfirmDeleteFile(entry.name)
@@ -1038,6 +1040,8 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
     final al = AppLocalizations.of(context);
     return AlertDialog(
       title: Text(al.fmNewFolder),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: TextField(
         controller: _controller,
         autofocus: true,

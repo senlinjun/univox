@@ -13,6 +13,7 @@ import '../models/background_settings.dart';
 import '../models/notification_settings.dart';
 import '../models/recording_settings.dart';
 import '../models/ts_state.dart';
+import '../models/user_settings.dart';
 import '../models/vad_settings.dart';
 import '../models/window_settings.dart';
 import '../plugins/plugin_manager.dart';
@@ -58,6 +59,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   List<Map<String, dynamic>> _inputDevices = [];
   String _outputDevice = '';
   String _inputDevice = '';
+
+  late final TextEditingController _defaultNicknameCtrl =
+      TextEditingController();
+  bool _nicknameCtrlSeeded = false;
 
   @override
   void initState() {
@@ -184,6 +189,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   void dispose() {
+    _defaultNicknameCtrl.dispose();
     _testAudio?.disableMic();
     _testAudio?.stop();
     _testAudio = null;
@@ -334,6 +340,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(al.delete),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+        actionsOverflowButtonSpacing: 10,
         content: Text(al.sfxPackDeleteBody(pack.name)),
         actions: [
           GraphitePillButton.compact(
@@ -675,6 +683,76 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               variant: GraphitePillVariant.ghost,
               onPressed: _importSfxPack,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveDefaultNickname() async {
+    final trimmed = _defaultNicknameCtrl.text.trim();
+    await ref.read(userSettingsProvider.notifier).setDefaultNickname(trimmed);
+    _defaultNicknameCtrl.text = trimmed;
+    _defaultNicknameCtrl.selection = TextSelection.collapsed(
+      offset: trimmed.length,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context).defaultNicknameSaved),
+      ),
+    );
+  }
+
+  Widget _buildDefaultNicknameModule(
+    BuildContext context,
+    AppLocalizations al,
+    UserSettingsState userSettings,
+  ) {
+    final current = userSettings.defaultNickname.trim();
+    return GraphiteModule(
+      title: al.defaultNickname,
+      collapsible: true,
+      initiallyExpanded: false,
+      collapsedSummary: current.isNotEmpty ? current : al.defaultNicknameNotSet,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            al.defaultNicknameDesc,
+            style: GraphiteType.meta(color: GraphiteColors.secondary),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _defaultNicknameCtrl,
+                  textInputAction: TextInputAction.done,
+                  style: GraphiteType.body(color: GraphiteColors.ink),
+                  decoration: InputDecoration(
+                    hintText: al.defaultNicknameHint,
+                    isDense: true,
+                    prefixIcon: const Icon(
+                      Icons.person_outline,
+                      color: GraphiteColors.secondary,
+                      size: 18,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
+                  onSubmitted: (_) => _saveDefaultNickname(),
+                ),
+              ),
+              const SizedBox(width: 10),
+              GraphitePillButton.compact(
+                label: al.save,
+                variant: GraphitePillVariant.primary,
+                onPressed: _saveDefaultNickname,
+              ),
+            ],
           ),
         ],
       ),
@@ -1145,6 +1223,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final al = AppLocalizations.of(context);
     final conn = ref.watch(tsConnectionProvider);
     final notifier = ref.read(tsConnectionProvider.notifier);
+    final userSettings = ref.watch(userSettingsProvider);
+    if (userSettings.loaded && !_nicknameCtrlSeeded) {
+      _nicknameCtrlSeeded = true;
+      _defaultNicknameCtrl.text = userSettings.defaultNickname;
+    }
 
     return Scaffold(
       body: Column(
@@ -1179,6 +1262,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: GraphiteSpacing.moduleGap),
                   _buildSfxModule(context, al),
                   const SizedBox(height: GraphiteSpacing.sectionGap),
+                  _buildDefaultNicknameModule(context, al, userSettings),
+                  const SizedBox(height: GraphiteSpacing.moduleGap),
                   _buildPluginsModule(context, al),
                   const SizedBox(height: GraphiteSpacing.moduleGap),
                   _buildBackgroundModule(context, al),

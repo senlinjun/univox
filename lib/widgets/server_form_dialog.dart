@@ -10,8 +10,9 @@ import '../theme/graphite_query_widgets.dart';
 
 class ServerFormDialog extends StatefulWidget {
   final Server? existing;
+  final String defaultNickname;
 
-  const ServerFormDialog({super.key, this.existing});
+  const ServerFormDialog({super.key, this.existing, this.defaultNickname = ''});
 
   @override
   State<ServerFormDialog> createState() => _ServerFormDialogState();
@@ -42,7 +43,7 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
     _protocol = s?.protocol ?? ServerProtocol.auto;
     _nameCtrl = TextEditingController(text: s?.name ?? '');
     _addressCtrl = TextEditingController(text: s?.address ?? '');
-    _nicknameCtrl = TextEditingController(text: s?.nickname ?? 'TeamSpeakUser');
+    _nicknameCtrl = TextEditingController(text: s?.nickname ?? '');
     _channelCtrl = TextEditingController(text: s?.channel ?? '');
     _passwordCtrl = TextEditingController(text: s?.password ?? '');
     _tokenCtrl = TextEditingController(text: s?.token ?? '');
@@ -113,9 +114,7 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
       id: widget.existing?.id ?? const Uuid().v4(),
       name: _nameCtrl.text.trim().isEmpty ? address : _nameCtrl.text.trim(),
       address: address,
-      nickname: _nicknameCtrl.text.trim().isEmpty
-          ? 'TeamSpeakUser'
-          : _nicknameCtrl.text.trim(),
+      nickname: _nicknameCtrl.text.trim(),
       channel: _channelCtrl.text.trim().isEmpty
           ? null
           : _channelCtrl.text.trim(),
@@ -136,10 +135,16 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
   @override
   Widget build(BuildContext context) {
     final al = AppLocalizations.of(context);
+    final trimmedDefault = widget.defaultNickname.trim();
+    final nicknameHint = trimmedDefault.isNotEmpty
+        ? al.nicknameOptionalWithDefault(trimmedDefault)
+        : al.nicknameOptional;
     return AlertDialog(
       title: Text(
         widget.existing != null ? al.editServerTitle : al.addServerTitle,
       ),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -152,7 +157,7 @@ class _ServerFormDialogState extends State<ServerFormDialog> {
             const SizedBox(height: 12),
             _buildPortsSection(al),
             const SizedBox(height: 12),
-            _field(_nicknameCtrl, al.nickname, Icons.person_outline),
+            _field(_nicknameCtrl, nicknameHint, Icons.person_outline),
             const SizedBox(height: 12),
             _field(_channelCtrl, al.channelOptional, Icons.tag),
             const SizedBox(height: 12),

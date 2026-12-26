@@ -220,4 +220,141 @@ void main() {
     await tester.pump();
     expect(primaryPressed, isTrue);
   });
+
+  testWidgets(
+    'GraphitePillButton.compact sizes intrinsically inside AlertDialog actions',
+    (tester) async {
+      tester.view.physicalSize = const Size(600, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GraphiteQueryTheme.dark(),
+          home: Scaffold(
+            body: AlertDialog(
+              title: const Text('Close Univox'),
+              buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+              actionsOverflowButtonSpacing: 10,
+              content: const Text('Hide to tray or quit?'),
+              actions: [
+                GraphitePillButton.compact(
+                  label: 'Hide to tray',
+                  variant: GraphitePillVariant.ghost,
+                  onPressed: () {},
+                ),
+                GraphitePillButton.compact(
+                  label: 'Quit',
+                  variant: GraphitePillVariant.primary,
+                  onPressed: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final hideRect = tester.getRect(
+        find.widgetWithText(GraphitePillButton, 'Hide to tray'),
+      );
+      final quitRect = tester.getRect(
+        find.widgetWithText(GraphitePillButton, 'Quit'),
+      );
+      final dialogRect = tester.getRect(find.byType(Dialog));
+
+      expect(hideRect.top, quitRect.top);
+      expect(hideRect.width, lessThan(dialogRect.width * 0.7));
+      expect(quitRect.width, lessThan(dialogRect.width * 0.7));
+      expect(quitRect.left - hideRect.right, greaterThanOrEqualTo(12.0));
+    },
+  );
+
+  testWidgets(
+    'GraphitePillButton.compact adds vertical gap when AlertDialog overflows',
+    (tester) async {
+      tester.view.physicalSize = const Size(240, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GraphiteQueryTheme.dark(),
+          home: Scaffold(
+            body: AlertDialog(
+              insetPadding: const EdgeInsets.symmetric(horizontal: 12),
+              buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+              actionsOverflowButtonSpacing: 10,
+              content: const Text('Confirm'),
+              actions: [
+                GraphitePillButton.compact(
+                  label: 'Hide to system tray',
+                  variant: GraphitePillVariant.ghost,
+                  onPressed: () {},
+                ),
+                GraphitePillButton.compact(
+                  label: 'Quit application',
+                  variant: GraphitePillVariant.primary,
+                  onPressed: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final hideRect = tester.getRect(
+        find.widgetWithText(GraphitePillButton, 'Hide to system tray'),
+      );
+      final quitRect = tester.getRect(
+        find.widgetWithText(GraphitePillButton, 'Quit application'),
+      );
+
+      expect(quitRect.top, greaterThan(hideRect.bottom));
+      expect(quitRect.top - hideRect.bottom, greaterThanOrEqualTo(10.0));
+    },
+  );
+
+  testWidgets('GraphitePillPair keeps 50/50 equal width with 12pt gap', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 300);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: GraphiteQueryTheme.dark(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 300,
+            child: GraphitePillPair(
+              ghostLabel: 'Cancel',
+              onGhost: () {},
+              primaryLabel: 'Save',
+              onPrimary: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final cancelRect = tester.getRect(
+      find.widgetWithText(GraphitePillButton, 'Cancel'),
+    );
+    final saveRect = tester.getRect(
+      find.widgetWithText(GraphitePillButton, 'Save'),
+    );
+
+    expect(cancelRect.width, closeTo(saveRect.width, 0.01));
+    expect(saveRect.left - cancelRect.right, closeTo(12.0, 0.01));
+  });
 }

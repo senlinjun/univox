@@ -387,6 +387,8 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(al.pokeDialogTitle),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+        actionsOverflowButtonSpacing: 10,
         content: Text(
           poke.message.isEmpty
               ? poke.from
@@ -581,6 +583,8 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(channel.name),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+        actionsOverflowButtonSpacing: 10,
         content: Text(
           al.rtmpJoinChannelFirst(channel.name),
           style: GraphiteType.body(color: GraphiteColors.secondary),
@@ -618,6 +622,8 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(al.rtmpPasswordPromptTitle),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+        actionsOverflowButtonSpacing: 10,
         content: TextField(
           controller: ctrl,
           autofocus: true,
@@ -1068,6 +1074,8 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(al.deleteChannelTitle),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+        actionsOverflowButtonSpacing: 10,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2019,6 +2027,8 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(al.recordingSaveTitle),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+        actionsOverflowButtonSpacing: 10,
         content: StatefulBuilder(
           builder: (ctx, setDialogState) => RadioGroup<int>(
             groupValue: selection,
@@ -3551,6 +3561,8 @@ class _PokeDialogState extends State<_PokeDialog> {
     final al = AppLocalizations.of(context);
     return AlertDialog(
       title: Text(al.poke),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: TextField(
         controller: _controller,
         autofocus: true,
@@ -3609,6 +3621,8 @@ class _KickDialogState extends State<_KickDialog> {
 
     return AlertDialog(
       title: Text('$title · ${widget.nickname}'),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: TextField(
         controller: _controller,
         autofocus: true,
@@ -3663,6 +3677,8 @@ class _BanDialogState extends State<_BanDialog> {
     final al = AppLocalizations.of(context);
     return AlertDialog(
       title: Text('${al.menuBan} · ${widget.nickname}'),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

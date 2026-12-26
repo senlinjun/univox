@@ -319,6 +319,8 @@ class _RtmpPublishDialogState extends State<RtmpPublishDialog> {
     final al = AppLocalizations.of(context);
     final ticket = _externalTicket;
     return AlertDialog(
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

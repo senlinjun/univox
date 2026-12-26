@@ -190,6 +190,8 @@ class _DesktopWindowScopeState extends ConsumerState<DesktopWindowScope>
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
             title: Text(l10n.closeDialogTitle),
+            buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+            actionsOverflowButtonSpacing: 10,
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -197,12 +199,14 @@ class _DesktopWindowScopeState extends ConsumerState<DesktopWindowScope>
                 Text(
                   active ? l10n.closeDialogConnectedBody : l10n.closeDialogBody,
                 ),
+                const SizedBox(height: 8),
                 CheckboxListTile(
                   value: dontAskAgain,
                   onChanged: (value) =>
                       setDialogState(() => dontAskAgain = value ?? false),
                   title: Text(l10n.closeDialogDontAskAgain),
                   contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
                   controlAffinity: ListTileControlAffinity.leading,
                 ),
               ],

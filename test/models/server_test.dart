@@ -156,4 +156,36 @@ void main() {
       expect(s.copyWith(token: 'x', clearToken: true).token, isNull);
     });
   });
+
+  group('Server.effectiveNickname', () {
+    test('explicit server nickname wins over default nickname', () {
+      final s = Server(id: '1', name: 'n', address: 'a', nickname: 'Custom');
+      expect(s.effectiveNickname('DefaultUser'), 'Custom');
+    });
+
+    test('empty or whitespace server nickname falls back to default', () {
+      final empty = Server(id: '1', name: 'n', address: 'a');
+      final spaces = Server(id: '2', name: 'n', address: 'a', nickname: '   ');
+      expect(empty.effectiveNickname('Alice'), 'Alice');
+      expect(spaces.effectiveNickname('  Alice  '), 'Alice');
+    });
+
+    test('both empty falls back to TeamSpeakUser', () {
+      final s = Server(id: '1', name: 'n', address: 'a', nickname: '  ');
+      expect(s.effectiveNickname(''), 'TeamSpeakUser');
+      expect(s.effectiveNickname('   '), 'TeamSpeakUser');
+    });
+
+    test('fromJson handles missing or null nickname as empty string', () {
+      final missing = Server.fromJson({'id': '1', 'name': 'n', 'address': 'a'});
+      final nulled = Server.fromJson({
+        'id': '2',
+        'name': 'n',
+        'address': 'a',
+        'nickname': null,
+      });
+      expect(missing.nickname, '');
+      expect(nulled.nickname, '');
+    });
+  });
 }

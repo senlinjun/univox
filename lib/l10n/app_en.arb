@@ -752,5 +752,19 @@
   },
   "pluginOpenPanel": "Open plugin panel",
   "pluginCopiedText": "Copied to clipboard",
-  "pluginPanelClose": "Close"
+  "pluginPanelClose": "Close",
+  "defaultNickname": "Default username",
+  "defaultNicknameNotSet": "Not set (TeamSpeakUser)",
+  "defaultNicknameDesc": "Used automatically when connecting to servers unless a server sets its own username.",
+  "defaultNicknameHint": "Enter default username",
+  "defaultNicknameSaved": "Default username saved",
+  "defaultNicknamePromptTitle": "Set default username",
+  "defaultNicknamePromptBody": "Choose a default username for connecting to servers. You can override it per server or change it later in Settings.",
+  "nicknameOptional": "Nickname (optional, uses default)",
+  "nicknameOptionalWithDefault": "Nickname (default: {nickname})",
+  "@nicknameOptionalWithDefault": {
+    "placeholders": {
+      "nickname": { "type": "String" }
+    }
+  }
 }

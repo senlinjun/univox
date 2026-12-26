@@ -694,10 +694,10 @@ class GraphitePillButton extends StatelessWidget {
                 ? null
                 : Border.all(color: GraphiteColors.outline, width: 1),
           ),
-          alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               if (icon != null) ...[
                 Icon(icon, size: fontSize + 1, color: fgColor),

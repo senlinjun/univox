@@ -5,10 +5,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../models/server.dart';
 import '../models/ts_state.dart';
+import '../models/user_settings.dart';
 import '../services/ota_service.dart';
 import '../services/recording_service.dart';
 import '../theme/graphite_query_tokens.dart';
 import '../theme/graphite_query_widgets.dart';
+import '../widgets/default_nickname_dialog.dart';
 import '../widgets/server_form_dialog.dart';
 import '../widgets/spotlight_tour.dart';
 import 'server_screen.dart';
@@ -29,7 +31,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoShowGuide());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeRunFirstLaunchFlow(),
+    );
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _maybeAutoCheckUpdate(),
     );
@@ -65,10 +69,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  /// Show the one-step "Add server" guide on first launch only.
-  Future<void> _maybeAutoShowGuide() async {
+  /// Sequential first-launch flow: ask for the default username first, then
+  /// show the one-step "Add server" spotlight guide so the overlays never collide.
+  Future<void> _maybeRunFirstLaunchFlow() async {
     if (_guideChecked) return;
     _guideChecked = true;
+    await ref.read(userSettingsProvider.notifier).ensureLoaded();
+    if (!mounted) return;
+    final userSettings = ref.read(userSettingsProvider);
+    if (!userSettings.hasPrompted && userSettings.defaultNickname.isEmpty) {
+      final chosen = await showDefaultNicknameDialog(context);
+      if (chosen != null && chosen.isNotEmpty) {
+        await ref
+            .read(userSettingsProvider.notifier)
+            .setDefaultNickname(chosen);
+      } else {
+        await ref.read(userSettingsProvider.notifier).markPrompted();
+      }
+      if (!mounted) return;
+    }
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getBool('tour_home_shown') ?? false) return;
     await prefs.setBool('tour_home_shown', true);
@@ -111,6 +130,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final serverState = ref.watch(serverListProvider);
+    final userSettings = ref.watch(userSettingsProvider);
     final al = AppLocalizations.of(context);
     final servers = serverState.servers;
 
@@ -129,7 +149,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   )
                 : servers.isEmpty
                 ? _buildCoverEmptyState(context, ref, al)
-                : _buildServerThreadList(context, ref, al, servers),
+                : _buildServerThreadList(
+                    context,
+                    ref,
+                    al,
+                    servers,
+                    userSettings.defaultNickname,
+                  ),
           ),
         ],
       ),
@@ -227,7 +253,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     WidgetRef ref,
     AppLocalizations al,
     List<Server> servers,
+    String defaultNickname,
   ) {
+    final headerNick = defaultNickname.trim().isNotEmpty
+        ? defaultNickname.trim()
+        : servers.first.effectiveNickname(defaultNickname);
     return SafeArea(
       top: false,
       child: ListView.separated(
@@ -248,7 +278,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 GraphiteAccentHeading(
                   leadingText: 'Univox ',
                   accentText: al.chatServer,
-                  subtitle: '${servers.length} · ${servers.first.nickname}',
+                  subtitle: '${servers.length} · $headerNick',
                   fontSize: 30,
                   accentSize: 34,
                 ),
@@ -270,6 +300,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             al,
             servers[serverIndex],
             serverIndex,
+            defaultNickname,
           );
         },
       ),
@@ -282,11 +313,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     AppLocalizations al,
     Server server,
     int index,
+    String defaultNickname,
   ) {
     final idxLabel = (index + 1).toString().padLeft(2, '0');
+    final displayNick = server.effectiveNickname(defaultNickname);
     final metaLine = server.channel != null && server.channel!.isNotEmpty
-        ? '${server.nickname} · #${server.channel}'
-        : server.nickname;
+        ? '$displayNick · #${server.channel}'
+        : displayNick;
 
     return GraphiteModule(
       onTap: () => _connectTo(context, ref, server),
@@ -366,9 +399,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     WidgetRef ref, {
     Server? existing,
   }) async {
+    final defaultNickname = ref.read(userSettingsProvider).defaultNickname;
     final result = await showDialog<Server>(
       context: context,
-      builder: (_) => ServerFormDialog(existing: existing),
+      builder: (_) => ServerFormDialog(
+        existing: existing,
+        defaultNickname: defaultNickname,
+      ),
     );
     if (result == null) return;
 
@@ -390,6 +427,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final al = AppLocalizations.of(ctx);
         return AlertDialog(
           title: Text(al.deleteServerTitle),
+          buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+          actionsOverflowButtonSpacing: 10,
           content: Text(al.deleteServerBody(server.name)),
           actions: [
             GraphitePillButton.compact(
@@ -415,10 +454,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     WidgetRef ref,
     Server server,
   ) async {
+    final effectiveNick = server.effectiveNickname(
+      ref.read(userSettingsProvider).defaultNickname,
+    );
     final conn = ref.read(tsConnectionProvider.notifier);
     await conn.connect(
       address: server.connectAddress,
-      nickname: server.nickname,
+      nickname: effectiveNick,
       channel: server.channel,
       password: server.password,
       token: server.token,

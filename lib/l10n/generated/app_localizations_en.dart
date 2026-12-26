@@ -1553,4 +1553,35 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginPanelClose => 'Close';
+
+  @override
+  String get defaultNickname => 'Default username';
+
+  @override
+  String get defaultNicknameNotSet => 'Not set (TeamSpeakUser)';
+
+  @override
+  String get defaultNicknameDesc =>
+      'Used automatically when connecting to servers unless a server sets its own username.';
+
+  @override
+  String get defaultNicknameHint => 'Enter default username';
+
+  @override
+  String get defaultNicknameSaved => 'Default username saved';
+
+  @override
+  String get defaultNicknamePromptTitle => 'Set default username';
+
+  @override
+  String get defaultNicknamePromptBody =>
+      'Choose a default username for connecting to servers. You can override it per server or change it later in Settings.';
+
+  @override
+  String get nicknameOptional => 'Nickname (optional, uses default)';
+
+  @override
+  String nicknameOptionalWithDefault(String nickname) {
+    return 'Nickname (default: $nickname)';
+  }
 }

@@ -2893,6 +2893,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Close'**
   String get pluginPanelClose;
+
+  /// No description provided for @defaultNickname.
+  ///
+  /// In en, this message translates to:
+  /// **'Default username'**
+  String get defaultNickname;
+
+  /// No description provided for @defaultNicknameNotSet.
+  ///
+  /// In en, this message translates to:
+  /// **'Not set (TeamSpeakUser)'**
+  String get defaultNicknameNotSet;
+
+  /// No description provided for @defaultNicknameDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Used automatically when connecting to servers unless a server sets its own username.'**
+  String get defaultNicknameDesc;
+
+  /// No description provided for @defaultNicknameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter default username'**
+  String get defaultNicknameHint;
+
+  /// No description provided for @defaultNicknameSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Default username saved'**
+  String get defaultNicknameSaved;
+
+  /// No description provided for @defaultNicknamePromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Set default username'**
+  String get defaultNicknamePromptTitle;
+
+  /// No description provided for @defaultNicknamePromptBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a default username for connecting to servers. You can override it per server or change it later in Settings.'**
+  String get defaultNicknamePromptBody;
+
+  /// No description provided for @nicknameOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Nickname (optional, uses default)'**
+  String get nicknameOptional;
+
+  /// No description provided for @nicknameOptionalWithDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Nickname (default: {nickname})'**
+  String nicknameOptionalWithDefault(String nickname);
 }
 
 class _AppLocalizationsDelegate

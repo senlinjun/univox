@@ -1515,4 +1515,34 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pluginPanelClose => '关闭';
+
+  @override
+  String get defaultNickname => '默认用户名';
+
+  @override
+  String get defaultNicknameNotSet => '未设置（TeamSpeakUser）';
+
+  @override
+  String get defaultNicknameDesc => '登录服务器时自动使用此用户名；若服务器单独设置了用户名，则优先使用服务器设置。';
+
+  @override
+  String get defaultNicknameHint => '输入默认用户名';
+
+  @override
+  String get defaultNicknameSaved => '已保存默认用户名';
+
+  @override
+  String get defaultNicknamePromptTitle => '设置默认用户名';
+
+  @override
+  String get defaultNicknamePromptBody =>
+      '请设置一个默认用户名，登录服务器时将自动使用。你仍可在单个服务器中单独设置，或稍后在设置中修改。';
+
+  @override
+  String get nicknameOptional => '昵称（可选，留空使用默认用户名）';
+
+  @override
+  String nicknameOptionalWithDefault(String nickname) {
+    return '昵称（默认：$nickname）';
+  }
 }

@@ -40,6 +40,8 @@ class _PrivilegeKeyDialogState extends State<_PrivilegeKeyDialog> {
     final al = AppLocalizations.of(context);
     return AlertDialog(
       title: Text(al.privilegeKeyTitle),
+      buttonPadding: const EdgeInsets.symmetric(horizontal: 12),
+      actionsOverflowButtonSpacing: 10,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
