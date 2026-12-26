@@ -1678,6 +1678,13 @@ fn jitter_snapshot() -> (u64, u64, u64, u64, u64) {
 static OUTPUT_DEVICE_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static INPUT_DEVICE_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// Serializes cpal/ALSA device probing and stream open/close across threads.
+/// libasound (`snd_pcm_open`, `snd_pcm_hw_params_any`, `snd_device_name_hint`,
+/// and dmix/dsnoop shared-memory setup) is not thread-safe: concurrent output
+/// and mic stream startup racing on the same direct PCM triggers SIGFPE
+/// (`FPE_INTDIV`) inside `snd1_pcm_direct_hw_refine`.
+static AUDIO_DEVICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Preferred device names when the user has not chosen one (Linux only):
 /// the desktop sound server registers these PCM names in /etc/alsa/conf.d.
 /// The ALSA "default" PCM does NOT necessarily route through the sound
@@ -1690,6 +1697,7 @@ static INPUT_DEVICE_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::n
 #[cfg(target_os = "linux")]
 const SOUND_SERVER_PCMS: [&str; 2] = ["pipewire", "pulse"];
 
+#[cfg(not(target_os = "linux"))]
 fn enumerate_devices(host: &cpal::Host, input: bool) -> Vec<cpal::Device> {
     let res = if input {
         host.input_devices()
@@ -1705,17 +1713,63 @@ fn enumerate_devices(host: &cpal::Host, input: bool) -> Vec<cpal::Device> {
     }
 }
 
-/// First device whose name matches one of [names] (in priority order).
-fn find_device_by_name(mut devs: Vec<cpal::Device>, names: &[&str]) -> Option<cpal::Device> {
-    for want in names {
-        if let Some(i) = devs
-            .iter()
-            .position(|d| d.name().ok().as_deref() == Some(*want))
-        {
-            return Some(devs.swap_remove(i));
-        }
+/// Priority index of `name` inside `names` (smaller = higher priority).
+fn name_priority(name: &str, names: &[&str]) -> Option<usize> {
+    names.iter().position(|want| *want == name)
+}
+
+fn device_supports_direction(dev: &cpal::Device, input: bool) -> bool {
+    if input {
+        dev.supported_input_configs()
+            .map(|mut it| it.next().is_some())
+            .unwrap_or(false)
+    } else {
+        dev.supported_output_configs()
+            .map(|mut it| it.next().is_some())
+            .unwrap_or(false)
     }
-    None
+}
+
+/// Lazily walks `host.devices()` and returns the highest-priority device
+/// matching `names` that supports the requested direction.
+///
+/// Crucially, this inspects `dev.name()` before calling `supported_*_configs()`
+/// so non-matching ALSA PCMs (especially `dmix`/`dsnoop`-backed card defaults)
+/// are never probed with `HwParams::any()`, and stops immediately as soon as
+/// priority 0 matches.
+fn find_device_by_names(host: &cpal::Host, input: bool, names: &[&str]) -> Option<cpal::Device> {
+    if names.is_empty() {
+        return None;
+    }
+    let iter = match host.devices() {
+        Ok(it) => it,
+        Err(e) => {
+            eprintln!("audio: device enumeration failed: {}", e);
+            return None;
+        }
+    };
+    let mut best: Option<(usize, cpal::Device)> = None;
+    for dev in iter {
+        let Ok(name) = dev.name() else {
+            continue;
+        };
+        let Some(prio) = name_priority(&name, names) else {
+            continue;
+        };
+        if let Some((best_prio, _)) = &best {
+            if *best_prio <= prio {
+                continue;
+            }
+        }
+        if !device_supports_direction(&dev, input) {
+            continue;
+        }
+        if prio == 0 {
+            return Some(dev);
+        }
+        best = Some((prio, dev));
+    }
+    best.map(|(_, dev)| dev)
 }
 
 /// Resolves the device to open without consulting the user's stored choice:
@@ -1729,8 +1783,7 @@ fn find_device_by_name(mut devs: Vec<cpal::Device>, names: &[&str]) -> Option<cp
 fn pick_device_fallback(host: &cpal::Host, input: bool) -> Option<cpal::Device> {
     #[cfg(target_os = "linux")]
     {
-        let devs = enumerate_devices(host, input);
-        if let Some(dev) = find_device_by_name(devs, &SOUND_SERVER_PCMS) {
+        if let Some(dev) = find_device_by_names(host, input, &SOUND_SERVER_PCMS) {
             return Some(dev);
         }
     }
@@ -1753,8 +1806,7 @@ fn pick_device(host: &cpal::Host, input: bool) -> Option<cpal::Device> {
         OUTPUT_DEVICE_NAME.lock().unwrap().clone()
     };
     if let Some(want) = selected {
-        let devs = enumerate_devices(host, input);
-        if let Some(dev) = find_device_by_name(devs, &[want.as_str()]) {
+        if let Some(dev) = find_device_by_names(host, input, &[want.as_str()]) {
             return Some(dev);
         }
         eprintln!(
@@ -1802,8 +1854,11 @@ pub(crate) fn restart_output_stream() {
 }
 
 fn restart_output_stream_inner() {
-    // Drop the old stream first so the new one is the only active consumer.
-    AUDIO_STREAM.lock().unwrap().0 = None;
+    let _audio_guard = AUDIO_DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Drop the old stream first (outside AUDIO_STREAM lock) so the new one is
+    // the only active consumer and teardown cannot deadlock error callbacks.
+    let old = AUDIO_STREAM.lock().unwrap().0.take();
+    drop(old);
     crate::clear_sfx_queue();
     CLIENT_BUFFERS.clear();
     AUDIO_DECODERS.clear();
@@ -2148,7 +2203,11 @@ pub(crate) fn push_sfx(kind: u8, detail: &str) {
 /// deferred teardown task so a disconnect/error sound can finish playing.
 pub(crate) fn teardown_output_state() {
     recording::on_disconnect();
-    AUDIO_STREAM.lock().unwrap().0 = None;
+    {
+        let _audio_guard = AUDIO_DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = AUDIO_STREAM.lock().unwrap().0.take();
+        drop(old);
+    }
     crate::clear_sfx_queue();
     CLIENT_BUFFERS.clear();
     AUDIO_DECODERS.clear();
@@ -3852,7 +3911,11 @@ pub extern "C" fn ts_disconnect() -> *mut c_char {
         s.active_protocol.clear();
         drop(s);
         recording::on_disconnect();
-        AUDIO_STREAM.lock().unwrap().0 = None;
+        {
+            let _audio_guard = AUDIO_DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let old = AUDIO_STREAM.lock().unwrap().0.take();
+            drop(old);
+        }
         CLIENT_BUFFERS.clear();
         AUDIO_DECODERS.clear();
         AUDIO_DECODERS_STEREO.clear();
@@ -4476,6 +4539,7 @@ impl MicResampler {
 /// capture stream already runs — the error callback unregisters dead streams,
 /// so a failed device cannot keep satisfying this check.
 pub fn start_mic_capture() -> bool {
+    let _audio_guard = AUDIO_DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if crate::MIC_STREAM.lock().unwrap().0.is_some() {
         return true;
     }
@@ -4582,12 +4646,13 @@ pub fn start_mic_capture() -> bool {
 /// a pending auto-restart — a deliberate stop must win over the maintenance
 /// task's rebuild request — and clears the recorded failure.
 pub fn stop_mic_capture() {
+    let _audio_guard = AUDIO_DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     crate::MIC_RESTART_REQUESTED.store(false, Ordering::Relaxed);
-    let mut guard = crate::MIC_STREAM.lock().unwrap();
-    if guard.0.take().is_some() {
+    let old = crate::MIC_STREAM.lock().unwrap().0.take();
+    if old.is_some() {
         eprintln!("cpal mic: input stream stopped");
     }
-    drop(guard);
+    drop(old);
     crate::MIC_RMS.store(0, Ordering::Relaxed);
     clear_mic_error();
 }
@@ -4739,16 +4804,19 @@ mod linux_devices {
 fn list_audio_devices_linux(input: bool) -> Vec<AudioDeviceInfo> {
     use alsa::device_name::HintIter;
 
-    let hints = match HintIter::new_str(None, "pcm") {
-        Ok(it) => it,
-        Err(e) => {
-            eprintln!("audio: alsa device hint enumeration failed: {}", e);
-            return Vec::new();
-        }
+    let all: Vec<_> = {
+        let _audio_guard = AUDIO_DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let hints = match HintIter::new_str(None, "pcm") {
+            Ok(it) => it,
+            Err(e) => {
+                eprintln!("audio: alsa device hint enumeration failed: {}", e);
+                return Vec::new();
+            }
+        };
+        hints
+            .filter_map(|h| Some((h.name?, h.desc, h.direction)))
+            .collect()
     };
-    let all: Vec<_> = hints
-        .filter_map(|h| Some((h.name?, h.desc, h.direction)))
-        .collect();
     let cards_with_default: HashSet<String> = all
         .iter()
         .filter_map(|(n, _, _)| linux_devices::card_of(n).filter(|_| n.starts_with("default:")))
@@ -6667,5 +6735,16 @@ mod tests {
         assert_eq!(parse_probe_tcp_addr("ts3server://foo?port=9987"), None);
         assert_eq!(parse_probe_tcp_addr("https://ts.invite/abc"), None);
         assert_eq!(parse_probe_tcp_addr("   "), None);
+    }
+
+    #[test]
+    fn name_priority_returns_first_matching_index() {
+        let wanted = ["pipewire", "pulse"];
+        assert_eq!(name_priority("pipewire", &wanted), Some(0));
+        assert_eq!(name_priority("pulse", &wanted), Some(1));
+        assert_eq!(name_priority("default:CARD=PCH", &wanted), None);
+        assert_eq!(name_priority("pipewire", &[]), None);
+        // Duplicate entries resolve to the highest (lowest-index) priority.
+        assert_eq!(name_priority("pulse", &["pipewire", "pulse", "pulse"]), Some(1));
     }
 }
