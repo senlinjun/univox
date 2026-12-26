@@ -12,7 +12,7 @@
 //! the settings mic test and the calibration flow read [MicPipeline::status]
 //! through `ts_get_vad_status`, on every platform.
 
-use crate::agc::{apply_gain_limit, Agc, AgcConfig};
+use crate::agc::{Agc, AgcConfig, GainLimiter};
 use crate::plugin::dsp::DspChainState;
 use crate::vad::{rms_to_db, Decision, NoiseFloor, RnnVad, Vad, VadConfig, VadMode, VadStatus, DB_FLOOR, FRAME};
 use once_cell::sync::Lazy;
@@ -66,9 +66,39 @@ pub struct EncodedBurst {
     pub packets: Vec<(u16, Vec<u8>)>,
 }
 
+/// First-order DC blocker (~23 Hz high-pass at 48 kHz) that also sanitizes
+/// non-finite samples to 0.0 before RMS/AGC/RNNoise processing.
+#[derive(Clone, Debug, Default)]
+struct DcBlocker {
+    prev_in: f32,
+    prev_out: f32,
+}
+
+impl DcBlocker {
+    const R: f32 = 0.997;
+
+    fn reset(&mut self) {
+        self.prev_in = 0.0;
+        self.prev_out = 0.0;
+    }
+
+    fn process(&mut self, frame: &mut [f32; FRAME]) {
+        for s in frame.iter_mut() {
+            let x = if s.is_finite() { *s } else { 0.0 };
+            let y = x - self.prev_in + Self::R * self.prev_out;
+            let y = if y.is_finite() { y } else { 0.0 };
+            self.prev_in = x;
+            self.prev_out = y;
+            *s = y;
+        }
+    }
+}
+
 pub struct MicPipeline {
     pub vad: Vad,
     pub agc: Agc,
+    pub limiter: GainLimiter,
+    dc_blocker: DcBlocker,
     pub rnn: RnnVad,
     pub noise: NoiseFloor,
     pub denoise_enabled: bool,
@@ -111,6 +141,8 @@ impl MicPipeline {
         Self {
             vad: Vad::new(vad_cfg),
             agc: Agc::new(agc_cfg),
+            limiter: GainLimiter::new(),
+            dc_blocker: DcBlocker::default(),
             rnn: RnnVad::new(),
             noise: NoiseFloor::default(),
             denoise_enabled: false,
@@ -168,6 +200,12 @@ impl MicPipeline {
         if let Some(v) = p.agc_min_gain_db {
             self.agc.cfg.min_gain_db = v.clamp(-24.0, 0.0);
         }
+        if p.agc_max_gain_db.is_some() || p.agc_min_gain_db.is_some() {
+            self.agc.gain_db = self
+                .agc
+                .gain_db
+                .clamp(self.agc.cfg.min_gain_db, self.agc.cfg.max_gain_db);
+        }
         if let Some(v) = p.agc_gate_prob {
             self.agc.cfg.gate_prob = v.clamp(0.05, 0.95);
         }
@@ -177,7 +215,9 @@ impl MicPipeline {
         if let Some(v) = p.mic_gain {
             self.mic_gain = v.clamp(0.0, 3.0);
         }
-        self.save_agc();
+        if self.agc.cfg.enabled {
+            self.save_agc();
+        }
         Ok(())
     }
 
@@ -187,6 +227,8 @@ impl MicPipeline {
     pub fn session_start(&mut self) {
         self.pcm_in.clear();
         self.vad.reset();
+        self.dc_blocker.reset();
+        self.limiter.reset();
         self.noise = NoiseFloor::default();
         self.rnn = RnnVad::new();
         self.agc.reset();
@@ -213,6 +255,8 @@ impl MicPipeline {
     /// the current environment is dropped, including the AGC seed.
     pub fn reset_analysis(&mut self) {
         self.vad.reset();
+        self.dc_blocker.reset();
+        self.limiter.reset();
         self.noise = NoiseFloor::default();
         self.rnn = RnnVad::new();
         self.agc = Agc::new(self.agc.cfg.clone());
@@ -232,12 +276,15 @@ impl MicPipeline {
     /// Internal per-frame DSP: returns the frames to transmit (empty = gate
     /// closed) and refreshes [MicPipeline::status].
     fn step(&mut self) -> VecDeque<[f32; FRAME]> {
-        let frame: [f32; FRAME] = self
+        let mut frame: [f32; FRAME] = self
             .pcm_in
             .drain(..FRAME)
             .collect::<Vec<f32>>()
             .try_into()
             .expect("drained exactly FRAME samples");
+
+        // 0. Strip DC offset and sanitize non-finite input samples.
+        self.dc_blocker.process(&mut frame);
 
         // 1. RNNoise: speech probability (+ optional denoised audio).
         let prob = self.rnn.process(&frame);
@@ -249,17 +296,20 @@ impl MicPipeline {
             frame
         };
 
-        // 2. AGC on the RAW input level, gated by the speech probability.
-        let in_db = rms_to_db(rms_of(&frame));
-        let agc_db = self.agc.process(in_db, prob.unwrap_or(0.0));
+        // 2. AGC on the active base signal (post-denoise when enabled), gated
+        // by speech probability with peak-headroom and noise-floor guards.
+        let in_db = rms_to_db(rms_of(&base));
+        let peak_db = rms_to_db(peak_of(&base));
+        let agc_db = self.agc.process(in_db, peak_db, prob.unwrap_or(0.0));
 
-        // 3. Total send gain = AGC + slider, then whole-frame peak limiting.
+        // 3. Total send gain = AGC + slider, then smooth per-sample ramping,
+        // continuous limiting, and safety soft-clipping.
         let mic_gain_db = if self.mic_gain > 0.0005 {
             rms_to_db_raw(self.mic_gain)
         } else {
             f32::NEG_INFINITY
         };
-        let (gained, clipped) = apply_gain_limit(&base, agc_db + mic_gain_db);
+        let (gained, clipped) = self.limiter.process(&base, agc_db + mic_gain_db);
 
         // 4. Gate level: post-gain RMS — same quantity the UI meter shows.
         let level_db = rms_to_db(rms_of(&gained));
@@ -278,7 +328,7 @@ impl MicPipeline {
             noise_db: self.noise.db(),
             open_db: self.vad.cfg.activation_db,
             prob: prob.unwrap_or(0.0),
-            agc_gain_db: self.agc.gain_db,
+            agc_gain_db: agc_db,
             clipped,
         };
 
@@ -340,6 +390,10 @@ impl MicPipeline {
 
 fn rms_of(frame: &[f32]) -> f32 {
     (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt()
+}
+
+fn peak_of(frame: &[f32]) -> f32 {
+    frame.iter().fold(0.0_f32, |m, s| m.max(s.abs()))
 }
 
 /// dB of a linear amplitude that is never zero (gain factor, not a level —
@@ -526,5 +580,109 @@ mod tests {
         }
         assert!(p.status.speaking);
         crate::plugin::dsp::clear_plugin_dsp("test.mic_pipe");
+    }
+
+    #[test]
+    fn disabling_agc_immediately_zeros_applied_gain() {
+        let _state = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = MicPipeline::new();
+        p.vad.cfg.enabled = false;
+        p.agc.set_gain_db(12.0);
+        p.apply_patch(r#"{"agc_enabled":false}"#).unwrap();
+
+        let frames = p.step_for_test(&sine_frame(440.0, 0, 0.1));
+        assert_eq!(p.status.agc_gain_db, 0.0, "reported gain must be 0 when off");
+        assert!((p.agc.gain_db - 12.0).abs() < 1e-5, "stored gain stays intact");
+
+        // Second frame after smooth ramp reaches unity gain (0.1 RMS ≈ -23 dBFS).
+        let _ = frames;
+        let frames2 = p.step_for_test(&sine_frame(440.0, 1, 0.1));
+        let out_rms = rms_of(&frames2[0]);
+        let in_rms = rms_of(&sine_frame(440.0, 1, 0.1));
+        assert!(
+            (out_rms / in_rms - 1.0).abs() < 0.05,
+            "output must drop back to unity when AGC is off (out={out_rms}, in={in_rms})"
+        );
+    }
+
+    #[test]
+    fn dc_offset_is_removed_before_agc_and_vad() {
+        let mut p = MicPipeline::new();
+        p.vad.cfg.enabled = false;
+        p.agc.cfg.enabled = false;
+        let dc = [0.2_f32; FRAME];
+        let mut last = [0.0_f32; FRAME];
+        for _ in 0..30 {
+            last = p.step_for_test(&dc)[0];
+        }
+        assert!(!p.status.clipped, "DC offset must not trip limiter");
+        assert!(
+            rms_of(&last) < 0.01,
+            "DC offset should settle near silence, got rms={}",
+            rms_of(&last)
+        );
+    }
+
+    #[test]
+    fn denoise_and_agc_together_stay_continuous_and_unclipped() {
+        let _state = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = MicPipeline::new();
+        p.vad.cfg.enabled = false;
+        p.apply_patch(r#"{"agc_enabled":true,"denoise_enabled":true}"#)
+            .unwrap();
+        let mut seed: u32 = 0x1357_9bdf;
+        let mut noise = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / 8_388_608.0 - 1.0
+        };
+        let mut prev_end = 0.0_f32;
+        for t in 0..40 {
+            let mut f = sine_frame(220.0, t, 0.25);
+            for s in &mut f {
+                *s = (*s + 0.02 * noise()).clamp(-1.0, 1.0);
+            }
+            let out = p.step_for_test(&f)[0];
+            assert!(
+                out.iter().all(|s| s.is_finite() && s.abs() <= 0.99),
+                "frame {t}: output out of bounds"
+            );
+            if t > 0 {
+                let jump = (out[0] - prev_end).abs();
+                assert!(
+                    jump < 0.25,
+                    "frame {t}: boundary jump {jump} (prev={prev_end}, cur={})",
+                    out[0]
+                );
+            }
+            prev_end = out[FRAME - 1];
+        }
+    }
+
+    #[test]
+    fn multi_frame_silent_chunks_drain_completely() {
+        let mut p = pipeline_with(VadConfig {
+            mode: VadMode::Gate,
+            activation_db: -20.0,
+            ..VadConfig::default()
+        });
+        let chunk = vec![0.0_f32; 1024];
+        for i in 0..200 {
+            p.push_samples(&chunk);
+            while let Some(burst) = p.next_burst() {
+                assert!(burst.packets.is_empty(), "silence chunk {i} must stay gated");
+            }
+            assert!(
+                p.pcm_in.len() < FRAME,
+                "chunk {i}: pcm_in must drain below FRAME, got {}",
+                p.pcm_in.len()
+            );
+        }
+    }
+
+    impl MicPipeline {
+        fn step_for_test(&mut self, frame: &[f32; FRAME]) -> VecDeque<[f32; FRAME]> {
+            self.push_samples(frame);
+            self.step()
+        }
     }
 }

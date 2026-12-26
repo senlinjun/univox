@@ -76,6 +76,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _loadLanguage();
     _loadSfxPacks();
     _loadBgName();
+    ref.read(tsConnectionProvider.notifier).loadVoiceSettings();
     if (!Platform.isAndroid) _loadAudioDevices();
   }
 

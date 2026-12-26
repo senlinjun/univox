@@ -2406,10 +2406,8 @@ async fn handle_command(
                 pipe.push_samples(&data);
                 let mut bursts = Vec::new();
                 while let Some(burst) = pipe.next_burst() {
-                    let done = burst.packets.is_empty();
-                    bursts.push(burst);
-                    if done {
-                        break;
+                    if !burst.packets.is_empty() {
+                        bursts.push(burst);
                     }
                 }
                 bursts

@@ -317,13 +317,38 @@ impl RnnVad {
     pub fn process(&mut self, frame: &[f32; FRAME]) -> Option<f32> {
         if !self.warmed_up {
             self.warmed_up = true;
-            self.out = *frame;
+            // Prime DenoiseState's high-pass filter and overlap-add buffers so
+            // frame 1 avoids cold-start fade-in artifacts while bypassing frame 0.
+            let mut scratch = [0.0_f32; HALF];
+            for h in 0..2 {
+                for i in 0..HALF {
+                    let s = frame[h * HALF + i];
+                    self.buf[i] = if s.is_finite() {
+                        s.clamp(-1.0, 1.0) * 32768.0
+                    } else {
+                        0.0
+                    };
+                }
+                let _ = self.state.process_frame(&mut scratch, &self.buf);
+            }
+            for (o, s) in self.out.iter_mut().zip(frame.iter()) {
+                *o = if s.is_finite() {
+                    s.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+            }
             return None;
         }
         let mut prob = 0.0_f32;
         for h in 0..2 {
             for i in 0..HALF {
-                self.buf[i] = frame[h * HALF + i] * 32768.0;
+                let s = frame[h * HALF + i];
+                self.buf[i] = if s.is_finite() {
+                    s.clamp(-1.0, 1.0) * 32768.0
+                } else {
+                    0.0
+                };
             }
             let out_half = &mut self.out[h * HALF..(h + 1) * HALF];
             let p = self.state.process_frame(out_half, &self.buf);
@@ -332,9 +357,12 @@ impl RnnVad {
             // re-enters the pipeline. Missing this divide once made denoise
             // sound like full-scale electrical buzz.
             for s in out_half.iter_mut() {
-                *s /= 32768.0;
+                let v = *s / 32768.0;
+                *s = if v.is_finite() { v } else { 0.0 };
             }
-            prob = prob.max(p);
+            if p.is_finite() {
+                prob = prob.max(p);
+            }
         }
         Some(prob.clamp(0.0, 1.0))
     }
@@ -510,8 +538,6 @@ mod tests {
                 });
                 let mut all_sent: Vec<usize> = Vec::new();
                 let mut t = 0usize;
-                let quiet = |t: usize| -> (f32, Option<f32>) { (-70.0, Some(0.05)) };
-                let _ = quiet;
                 // 6 quiet frames
                 for _ in 0..6 {
                     all_sent.extend(step(&mut v, t, -70.0, Some(0.05)));
@@ -714,6 +740,29 @@ mod tests {
                 "frame {t}: denoised output left the unit domain"
             );
         }
+    }
+
+    #[test]
+    fn rnnoise_handles_non_finite_and_primes_warmup() {
+        let mut rnn = RnnVad::new();
+        let mut dirty = [0.0_f32; FRAME];
+        dirty[0] = f32::NAN;
+        dirty[10] = f32::INFINITY;
+        dirty[20] = f32::NEG_INFINITY;
+        dirty[30] = 5.0;
+        assert_eq!(rnn.process(&dirty), None, "first frame is warm-up");
+        assert!(
+            rnn.out.iter().all(|s| s.is_finite() && s.abs() <= 1.0),
+            "warm-up output must be sanitized"
+        );
+        // Subsequent frames must remain finite and unpoisoned.
+        let mut sine = [0.0_f32; FRAME];
+        for (i, s) in sine.iter_mut().enumerate() {
+            *s = 0.2 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / 48_000.0).sin();
+        }
+        let p = rnn.process(&sine).unwrap();
+        assert!(p.is_finite() && (0.0..=1.0).contains(&p));
+        assert!(rnn.out.iter().all(|s| s.is_finite() && s.abs() <= 1.0 + 1e-3));
     }
 
     #[test]

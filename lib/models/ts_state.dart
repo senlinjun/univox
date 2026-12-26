@@ -345,6 +345,8 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
   bool _micStarting = false;
   bool _inputMutedBeforeAway = false; // input mute to restore when leaving away
   SharedPreferences? _prefs; // cached for synchronous saves
+  bool _voiceSettingsDirty =
+      false; // set when changed before prefs loaded/connect
   // UIDs whose saved 2D position has been applied this session (see
   // _applySavedClientPositions). Afterwards live Rust state is authoritative.
   final Set<String> _positionedUids = {};
@@ -458,14 +460,14 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
       debugPrint('TS: pushing identity to Rust');
       TsNative.setIdentity(id);
     }
-    final savedMicGain = prefs.getDouble('mic_gain');
-    if (savedMicGain != null) {
-      TsNative.setMicGain(savedMicGain);
-      state = state.copyWith(micGain: savedMicGain);
+    if (!_voiceSettingsDirty) {
+      final savedMicGain = prefs.getDouble('mic_gain');
+      if (savedMicGain != null) {
+        state = state.copyWith(micGain: savedMicGain);
+      }
+      // Load the persisted VAD settings before any capture can start.
+      state = state.copyWith(vadSettings: _loadVadSettings(prefs));
     }
-    // Load the persisted VAD settings and push them (with the mic gain) to
-    // the native pipeline before any capture can start.
-    state = state.copyWith(vadSettings: _loadVadSettings(prefs));
     _pushVadConfig();
     // Arm the multi-track recorder: backtrack window + auto-save dir used
     // when the connection drops mid-recording. Discard first so a stale
@@ -1805,14 +1807,21 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     );
   }
 
-  /// Pushes the current settings (plus mic gain) to the native pipeline and
-  /// persists them. Called on every settings change and at connect.
-  void _pushVadConfig() {
-    final cfg = state.vadSettings.toJson();
-    cfg['mic_gain'] = state.micGain;
-    TsNative.setVadConfig(jsonEncode(cfg));
-    final prefs = _prefs;
-    if (prefs == null) return;
+  /// Loads saved VAD / mic-gain settings from disk and pushes them to the
+  /// native pipeline unless the user already edited them this session.
+  Future<void> loadVoiceSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    _prefs = prefs;
+    if (_voiceSettingsDirty) return;
+    final savedMicGain = prefs.getDouble('mic_gain');
+    state = state.copyWith(
+      micGain: savedMicGain ?? state.micGain,
+      vadSettings: _loadVadSettings(prefs),
+    );
+    _pushVadConfig(persist: false);
+  }
+
+  void _persistVoiceSettings(SharedPreferences prefs) {
     final s = state.vadSettings;
     prefs.setBool(VadSettings.prefEnabled, s.enabled);
     prefs.setString(VadSettings.prefMode, s.mode.jsonName);
@@ -1820,6 +1829,26 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
     prefs.setString(VadSettings.prefPreset, s.preset.name);
     prefs.setBool(VadSettings.prefAgc, s.agcEnabled);
     prefs.setBool(VadSettings.prefDenoise, s.denoiseEnabled);
+    prefs.setDouble('mic_gain', state.micGain);
+  }
+
+  /// Pushes the current settings (plus mic gain) to the native pipeline and
+  /// persists them. Called on every settings change and at connect.
+  void _pushVadConfig({bool persist = true}) {
+    final cfg = state.vadSettings.toJson();
+    cfg['mic_gain'] = state.micGain;
+    TsNative.setVadConfig(jsonEncode(cfg));
+    if (!persist) return;
+    _voiceSettingsDirty = true;
+    final prefs = _prefs;
+    if (prefs != null) {
+      _persistVoiceSettings(prefs);
+    } else {
+      SharedPreferences.getInstance().then((p) {
+        _prefs = p;
+        _persistVoiceSettings(p);
+      });
+    }
   }
 
   void setVadEnabled(bool enabled) {
@@ -1868,7 +1897,16 @@ class TsConnectionNotifier extends Notifier<TsConnectionState> {
   void setMicGain(double gain) {
     state = state.copyWith(micGain: gain);
     TsNative.setMicGain(gain);
-    _prefs?.setDouble('mic_gain', gain);
+    _voiceSettingsDirty = true;
+    final prefs = _prefs;
+    if (prefs != null) {
+      prefs.setDouble('mic_gain', gain);
+    } else {
+      SharedPreferences.getInstance().then((p) {
+        _prefs = p;
+        p.setDouble('mic_gain', gain);
+      });
+    }
   }
 
   void setClientVolume(int clientId, double volumeDb) {
