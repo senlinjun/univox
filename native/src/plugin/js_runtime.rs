@@ -2981,7 +2981,7 @@ mod tests {
                     }
                     if (ctx.command === "blocked") {
                         try {
-                            await univox.http.request({ url: "https://evil.example.com/x" });
+                            await univox.http.request({ url: "https://blocked.invalid/x" });
                             univox.log("error", "should_have_blocked");
                         } catch (e) {
                             univox.log("info", "blocked:" + String(e));
@@ -3003,12 +3003,12 @@ mod tests {
             r#"["commands","storage","network"]"#,
             r#"["*"]"#,
             "{}",
-            r#"["127.0.0.1","*.bilibili.com"]"#,
+            r#"["127.0.0.1","*.example.com"]"#,
         )
         .unwrap();
 
-        assert!(host_matches_allowlist("api.bilibili.com", &["*.bilibili.com".into()]));
-        assert!(!host_matches_allowlist("notbilibili.com", &["*.bilibili.com".into()]));
+        assert!(host_matches_allowlist("api.example.com", &["*.example.com".into()]));
+        assert!(!host_matches_allowlist("notexample.com", &["*.example.com".into()]));
 
         let ui_evs = crate::plugin::poll_ui_events_json();
         assert!(ui_evs.contains("ui_open_panel"), "ui_evs={ui_evs}");
@@ -3022,7 +3022,7 @@ mod tests {
             r#"["commands","storage","network"]"#,
             r#"["*"]"#,
             "{}",
-            r#"["127.0.0.1","*.bilibili.com"]"#,
+            r#"["127.0.0.1","*.example.com"]"#,
         )
         .unwrap();
 
@@ -3064,44 +3064,90 @@ mod tests {
     }
 
     #[test]
-    fn loads_third_party_bilibili_plugin_and_verifies_wbi_parse_and_ui() {
+    fn loads_example_plugin_and_verifies_require_storage_commands_and_ui() {
         let _g = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
-        let bili_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let example_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("plugins")
-            .join("bilibili");
+            .join("example");
         assert!(
-            bili_dir.join("main.js").exists(),
-            "missing plugins/bilibili/main.js at {}",
-            bili_dir.display()
+            example_dir.join("main.js").exists(),
+            "missing plugins/example/main.js at {}",
+            example_dir.display()
         );
+
+        struct CleanupGuard(PathBuf);
+        impl Drop for CleanupGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+                unload_plugin("univox.example");
+                clear_logs("univox.example");
+            }
+        }
+        let _cleanup = CleanupGuard(example_dir.join("data"));
+        let _ = std::fs::remove_dir_all(example_dir.join("data"));
 
         let _ = crate::plugin::poll_ui_events_json();
         load_plugin(
-            "bilibili.streamer",
+            "univox.example",
             "1.0.0",
-            bili_dir.to_str().unwrap(),
+            example_dir.to_str().unwrap(),
             "main.js",
-            r#"["events.read","commands","notifications","storage","network","rtmp.publish"]"#,
-            r#"["voxcore"]"#,
-            r#"{"preferred_quality":"80","auto_next_part":true,"auto_next_collection":true,"announce_in_chat":false}"#,
-            r#"["*.bilibili.com","b23.tv"]"#,
+            r#"["events.read","commands","notifications","storage","network"]"#,
+            r#"["*"]"#,
+            r#"{"greeting":"Hello","show_toast":true,"display_mode":"detailed","max_notes":10}"#,
+            r#"["api.example.com","*.example.org"]"#,
         )
         .unwrap();
 
-        // Trigger ui_action -> opens declarative panel with 4 tabs.
-        let res = invoke_hook("bilibili.streamer", "ui_action", r#"{"action_id":"open_panel"}"#).unwrap();
+        // Trigger ui_action -> opens declarative panel with notes and about tabs.
+        let res = invoke_hook(
+            "univox.example",
+            "ui_action",
+            r#"{"action_id":"open_panel"}"#,
+        )
+        .unwrap();
         assert_eq!(res["ok"], true);
         let ui_evs = crate::plugin::poll_ui_events_json();
         assert!(ui_evs.contains("ui_open_panel"), "ui_evs={ui_evs}");
-        assert!(ui_evs.contains("Bilibili Streamer"));
-        assert!(ui_evs.contains("history"));
+        assert!(ui_evs.contains("Example Plugin"), "ui_evs={ui_evs}");
+        assert!(ui_evs.contains("about"), "ui_evs={ui_evs}");
 
-        // Verify WBI signing and input parser via plugin context directly.
+        // Trigger command -> persists note and updates open panel.
+        let cmd_res = invoke_hook(
+            "univox.example",
+            "command",
+            r#"{"command":"example","args":"note hello univox"}"#,
+        )
+        .unwrap();
+        assert_eq!(cmd_res["ok"], true);
+        let cmd_ui_evs = crate::plugin::poll_ui_events_json();
+        assert!(cmd_ui_evs.contains("ui_update_panel"), "ui_evs={cmd_ui_evs}");
+        assert!(cmd_ui_evs.contains("hello univox"), "ui_evs={cmd_ui_evs}");
+
+        // Trigger ui_event tab_change -> switches active tab to "about".
+        let tab_res = invoke_hook(
+            "univox.example",
+            "ui_event",
+            r#"{"event_type":"tab_change","id":"about"}"#,
+        )
+        .unwrap();
+        assert_eq!(tab_res["ok"], true);
+        let tab_ui_evs = crate::plugin::poll_ui_events_json();
+        assert!(tab_ui_evs.contains("ui_update_panel"), "ui_evs={tab_ui_evs}");
+        let tab_events: Vec<serde_json::Value> = serde_json::from_str(&tab_ui_evs).unwrap();
+        let active_tab = tab_events
+            .iter()
+            .rev()
+            .find(|e| e["type"] == "ui_update_panel")
+            .and_then(|e| e["spec"]["tabs"]["active"].as_str());
+        assert_eq!(active_tab, Some("about"), "ui_evs={tab_ui_evs}");
+
+        // Verify helpers.js exports directly inside the plugin JS context.
         {
             let slot = crate::plugin::PLUGIN_HOST
                 .lock()
-                .get("bilibili.streamer")
+                .get("univox.example")
                 .cloned()
                 .unwrap();
             let guard = slot.lock();
@@ -3110,46 +3156,31 @@ mod tests {
                     .eval(
                         r#"
                         (() => {
-                            const wbi = univox.require("./wbi.js");
-                            const api = univox.require("./api.js");
-                            const mixin = wbi.getMixinKey(
-                                "7cd084941338484aae1ad9425b84077c",
-                                "4932caff0ff746eab6f01bf08b70ac45"
-                            );
-                            const signed = wbi.signWbiParams(
-                                { foo: "114", bar: "514", baz: 1919810 },
-                                "7cd084941338484aae1ad9425b84077c",
-                                "4932caff0ff746eab6f01bf08b70ac45",
-                                1702204169
-                            );
-                            const p1 = api.parseInput("https://www.bilibili.com/video/BV1xx411c7mD?p=3");
-                            const p2 = api.parseInput("https://b23.tv/xyz123");
-                            const p3 = api.parseInput("av170001");
-                            const p4 = api.parseInput("hello world");
-                            return JSON.stringify({ mixin, signed, p1, p2, p3, p4 });
+                            const helpers = univox.require("./helpers.js");
+                            return JSON.stringify({
+                                panel: helpers.parseCommand(""),
+                                panelExplicit: helpers.parseCommand("panel"),
+                                count: helpers.parseCommand("count"),
+                                reset: helpers.parseCommand("reset"),
+                                note: helpers.parseCommand("note hello univox"),
+                                help: helpers.parseCommand("unknown arg"),
+                                digest: helpers.digestNote("hello univox"),
+                            });
                         })()
                         "#,
                     )
                     .unwrap();
                 let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-                assert_eq!(v["mixin"], "ea1db124af3c7062474693fa704f4ff8");
-                assert_eq!(
-                    v["signed"],
-                    "bar=514&baz=1919810&foo=114&wts=1702204169&w_rid=6149fdadf571698ca7e6a567265cd0ee"
-                );
-                assert_eq!(v["p1"]["kind"], "video");
-                assert_eq!(v["p1"]["bvid"], "BV1xx411c7mD");
-                assert_eq!(v["p1"]["page"], 3);
-                assert_eq!(v["p2"]["kind"], "short_url");
-                assert_eq!(v["p3"]["kind"], "video");
-                assert_eq!(v["p3"]["aid"], 170001);
-                assert_eq!(v["p4"]["kind"], "search");
+                assert_eq!(v["panel"]["action"], "panel");
+                assert_eq!(v["panelExplicit"]["action"], "panel");
+                assert_eq!(v["count"]["action"], "count");
+                assert_eq!(v["reset"]["action"], "reset");
+                assert_eq!(v["note"]["action"], "note");
+                assert_eq!(v["note"]["text"], "hello univox");
+                assert_eq!(v["help"]["action"], "help");
+                assert_eq!(v["help"]["raw"], "unknown arg");
+                assert_eq!(v["digest"], "223454e60550");
             });
         }
-
-        // Clean up any storage created in plugins/bilibili/data during test
-        let _ = std::fs::remove_dir_all(bili_dir.join("data"));
-        unload_plugin("bilibili.streamer");
-        clear_logs("bilibili.streamer");
     }
 }

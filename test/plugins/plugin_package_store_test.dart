@@ -266,19 +266,94 @@ void main() {
     },
   );
 
-  test(
-    'inspects packaged third-party bilibili.streamer.univoxplugin archive',
-    () {
-      final pkgFile = File('plugins/dist/bilibili.streamer.univoxplugin');
-      expect(pkgFile.existsSync(), isTrue);
+  test('packages and inspects in-repo example plugin archive', () async {
+    final exampleDir = Directory('plugins/example');
+    expect(exampleDir.existsSync(), isTrue);
 
-      final inspected = store.inspectZipBytes(pkgFile.readAsBytesSync());
-      expect(inspected.manifest.id, 'bilibili.streamer');
+    final archive = Archive();
+    final basePrefix = exampleDir.path.endsWith(Platform.pathSeparator)
+        ? exampleDir.path
+        : '${exampleDir.path}${Platform.pathSeparator}';
+    final files =
+        exampleDir.listSync(recursive: true).whereType<File>().toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+    for (final file in files) {
+      final name = file.uri.pathSegments.last;
+      if (name.endsWith('.md') || name.startsWith('.')) continue;
+      final rel = file.path.substring(basePrefix.length).replaceAll('\\', '/');
+      final bytes = file.readAsBytesSync();
+      archive.addFile(ArchiveFile(rel, bytes.length, bytes));
+    }
+    final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+
+    final inspected = store.inspectZipBytes(zipBytes);
+    expect(inspected.manifest.id, 'univox.example');
+    expect(inspected.manifest.entry, 'main.js');
+    expect(inspected.manifest.protocols, ['*']);
+    expect(inspected.manifest.allowedHosts, [
+      'api.example.com',
+      '*.example.org',
+    ]);
+    expect(inspected.manifest.panelAction, 'open_panel');
+    expect(inspected.manifest.commands.map((c) => c.name), ['example']);
+    expect(inspected.manifest.toolbarActions.map((a) => a.id), ['open_panel']);
+    expect(inspected.manifest.channelMenuActions.map((a) => a.id), [
+      'inspect_channel',
+    ]);
+    expect(inspected.manifest.clientMenuActions.map((a) => a.id), [
+      'greet_client',
+    ]);
+    expect(inspected.manifest.settings.map((s) => s.key), [
+      'greeting',
+      'show_toast',
+      'display_mode',
+      'max_notes',
+    ]);
+    expect(
+      inspected.files.keys,
+      containsAll(['manifest.json', 'main.js', 'helpers.js', 'ui.js']),
+    );
+    expect(inspected.files.keys.where((k) => k.endsWith('.md')), isEmpty);
+
+    final installed = await store.installInspected(inspected);
+    expect(installed.manifest.id, 'univox.example');
+    expect(File('${installed.dirPath}/main.js').existsSync(), isTrue);
+    expect(File('${installed.dirPath}/helpers.js').existsSync(), isTrue);
+    expect(File('${installed.dirPath}/ui.js').existsSync(), isTrue);
+
+    await store.uninstall('univox.example');
+    expect(Directory(installed.dirPath).existsSync(), isFalse);
+    expect(await store.listInstalled(), isEmpty);
+  });
+
+  test(
+    'inspects protocol-restricted archive with allowed_hosts and panel_action',
+    () {
+      final zip = _buildZip({
+        'manifest.json': jsonEncode({
+          'schema_version': 1,
+          'id': 'org.test.restricted',
+          'name': 'Restricted Demo',
+          'version': '1.0.0',
+          'entry': 'main.js',
+          'protocols': ['voxcore'],
+          'permissions': ['network', 'rtmp.publish'],
+          'allowed_hosts': ['*.example.com', 'api.example.org'],
+          'panel_action': 'open_panel',
+        }),
+        'main.js': 'univox.log("info", "restricted");',
+      });
+
+      final inspected = store.inspectZipBytes(zip);
+      expect(inspected.manifest.id, 'org.test.restricted');
       expect(inspected.manifest.entry, 'main.js');
       expect(inspected.manifest.protocols, ['voxcore']);
-      expect(inspected.manifest.allowedHosts, ['*.bilibili.com', 'b23.tv']);
+      expect(inspected.manifest.allowedHosts, [
+        '*.example.com',
+        'api.example.org',
+      ]);
       expect(inspected.manifest.panelAction, 'open_panel');
-      expect(inspected.files.keys, containsAll(['wbi.js', 'api.js', 'ui.js']));
+      expect(inspected.files.keys, containsAll(['manifest.json', 'main.js']));
     },
   );
 }

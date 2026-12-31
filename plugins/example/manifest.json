@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "id": "univox.example",
+  "name": "Example Plugin",
+  "version": "1.0.0",
+  "author": "Univox",
+  "description": "Reference multi-file JavaScript plugin demonstrating univox.require, persistent storage, slash commands, UI menus, declarative panel rendering, crypto hashing, and network allowlisting.",
+  "entry": "main.js",
+  "protocols": ["*"],
+  "permissions": [
+    "events.read",
+    "commands",
+    "notifications",
+    "storage",
+    "network"
+  ],
+  "allowed_hosts": [
+    "api.example.com",
+    "*.example.org"
+  ],
+  "panel_action": "open_panel",
+  "toolbar_actions": [
+    {
+      "id": "open_panel",
+      "label": "Example",
+      "icon": "auto_awesome"
+    }
+  ],
+  "channel_menu": [
+    {
+      "id": "inspect_channel",
+      "label": "Inspect Channel",
+      "icon": "bolt"
+    }
+  ],
+  "client_menu": [
+    {
+      "id": "greet_client",
+      "label": "Greet User",
+      "icon": "waving_hand"
+    }
+  ],
+  "commands": [
+    {
+      "name": "example",
+      "usage": "/example [note <text>|count|panel|reset]",
+      "description": "Interact with the Example Plugin"
+    }
+  ],
+  "settings": [
+    {
+      "key": "greeting",
+      "type": "text",
+      "label": "Greeting",
+      "description": "Prefix used when greeting users from the client menu.",
+      "default": "Hello"
+    },
+    {
+      "key": "show_toast",
+      "type": "bool",
+      "label": "Show toast notifications",
+      "description": "Display brief toast messages for plugin actions and events.",
+      "default": true
+    },
+    {
+      "key": "display_mode",
+      "type": "select",
+      "label": "Display mode",
+      "description": "Controls how notes are formatted in the panel and chat output.",
+      "options": [
+        {
+          "value": "compact",
+          "label": "Compact"
+        },
+        {
+          "value": "detailed",
+          "label": "Detailed"
+        }
+      ],
+      "default": "detailed"
+    },
+    {
+      "key": "max_notes",
+      "type": "slider",
+      "label": "Max stored notes",
+      "description": "Maximum number of notes retained in persistent plugin storage.",
+      "min": 1,
+      "max": 50,
+      "step": 1,
+      "default": 10
+    }
+  ]
+}

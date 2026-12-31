@@ -94,7 +94,7 @@ void main() {
         'entry': 'main.js',
         'protocols': ['voxcore'],
         'permissions': ['network', 'rtmp.publish'],
-        'allowed_hosts': ['*.bilibili.com', 'B23.TV'],
+        'allowed_hosts': ['*.example.com', 'API.EXAMPLE.ORG'],
         'panel_action': 'open_panel',
       });
 
@@ -102,7 +102,7 @@ void main() {
       expect(manifest.permissions, contains(PluginPermission.rtmpPublish));
       expect(PluginPermission.network.isElevated, isTrue);
       expect(PluginPermission.rtmpPublish.isElevated, isFalse);
-      expect(manifest.allowedHosts, ['*.bilibili.com', 'b23.tv']);
+      expect(manifest.allowedHosts, ['*.example.com', 'api.example.org']);
       expect(manifest.panelAction, 'open_panel');
 
       expect(

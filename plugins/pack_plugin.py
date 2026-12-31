@@ -3,7 +3,7 @@
 plugins/dist/<plugin_id>.univoxplugin (standard zip archive).
 
 Usage:
-    python3 plugins/pack_plugin.py bilibili
+    python3 plugins/pack_plugin.py example
 """
 
 import json
@@ -41,5 +41,5 @@ def pack(plugin_name: str) -> str:
 
 
 if __name__ == "__main__":
-    target = sys.argv[1] if len(sys.argv) > 1 else "bilibili"
+    target = sys.argv[1] if len(sys.argv) > 1 else "example"
     pack(target)
